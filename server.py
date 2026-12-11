@@ -7,8 +7,9 @@ from typing import Annotated, Literal
 
 import httpx2
 from mcp.server import MCPServer
+from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
-from pydantic import Field
+from pydantic import BaseModel, Field
 
 REPO = "ArchitLabs/demo-service"
 API = f"https://api.github.com/repos/{REPO}"
@@ -35,14 +36,32 @@ async def github(path: str, **params) -> list | dict:
         return response.json()
 
 
-def ticket(issue: dict) -> dict:
+class Ticket(BaseModel):
+    """One ticket, as a list or a search shows it."""
+
+    number: int
+    title: str
+    state: Literal["open", "closed"]
+    labels: list[str] = Field(
+        description="Such as release-blocker")
+
+
+class TicketDetail(Ticket):
+    """One ticket in full."""
+
+    description: str
+    comments: list[str] = Field(
+        description="Every comment, oldest first")
+
+
+def ticket(issue: dict) -> Ticket:
     """What a model needs from one issue: no API noise."""
-    return {
-        "number": issue["number"],
-        "title": issue["title"],
-        "state": issue["state"],
-        "labels": [lb["name"] for lb in issue["labels"]],
-    }
+    return Ticket(
+        number=issue["number"],
+        title=issue["title"],
+        state=issue["state"],
+        labels=[lb["name"] for lb in issue["labels"]],
+    )
 
 
 async def issues(state: str, **params) -> list[dict]:
@@ -59,7 +78,7 @@ async def list_tickets(
     label: Annotated[str | None, Field(
         description="Such as release-blocker")] = None,
     limit: Annotated[int, Field(ge=1, le=50)] = 20,
-) -> list[dict]:
+) -> list[Ticket]:
     """List the team's tickets, newest first.
 
     Use it to see what is open, or every ticket with
@@ -77,7 +96,7 @@ async def search_tickets(
     text: Annotated[str, Field(
         description="Words to find, such as VAT")],
     limit: Annotated[int, Field(ge=1, le=50)] = 10,
-) -> list[dict]:
+) -> list[Ticket]:
     """Find tickets, open or closed, by their words.
 
     Use it when you know what a ticket is about but
@@ -91,20 +110,31 @@ async def search_tickets(
 
 
 @mcp.tool(title="Get a ticket", annotations=READ_ONLY)
-async def get_ticket(number: int) -> dict:
+async def get_ticket(number: int) -> TicketDetail:
     """Read one ticket in full, by its number.
 
     Returns its labels, description and every
     comment. Use it once a list or search finds it.
     """
     log.info("get_ticket %s", number)
-    issue = await github(f"/issues/{number}")
+    try:
+        issue = await github(f"/issues/{number}")
+    except httpx2.HTTPStatusError as e:
+        if e.response.status_code != 404:
+            raise  # not the caller's mistake: a crash
+        raise ToolError(
+            f"No ticket #{number} in {REPO}. To find "
+            "it by its words, use search_tickets."
+        ) from None
+    if "pull_request" in issue:
+        raise ToolError(
+            f"#{number} is a pull request, not a ticket.")
     comments = await github(f"/issues/{number}/comments")
-    return {
-        **ticket(issue),
-        "description": issue["body"] or "",
-        "comments": [c["body"] for c in comments],
-    }
+    return TicketDetail(
+        **ticket(issue).model_dump(),
+        description=issue["body"] or "",
+        comments=[c["body"] for c in comments],
+    )
 
 
 if __name__ == "__main__":

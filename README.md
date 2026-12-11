@@ -28,6 +28,33 @@ The commit before the tag `tool-design` is an exercise: the same server with two
 that pass GitHub's raw issues straight through. Check it out (`git checkout tool-design~1`) and ask Claude Code
 "Is there a ticket about VAT? What is it waiting on?" to see what vague tools cost.
 
+## What the tools send back
+
+Every tool declares its result's type: `list_tickets` and `search_tickets` return `list[Ticket]`, and `get_ticket`
+returns `TicketDetail` (a `Ticket` plus its description and comments). Both are Pydantic models, so the SDK
+publishes each tool's `outputSchema` in `tools/list`, sends the value as `structuredContent`, and sends the same
+JSON as text in `content`, for clients that read only text. What a tool returns is checked against its schema
+before it leaves the server.
+
+When a call was wrong, the tool says so: `get_ticket` with a number GitHub does not have raises a `ToolError`, so
+the result is marked `isError: true` and carries the message, which the model reads and can act on (search by words
+instead). A pull request's number gets the same kind of error. Anything else that fails, such as GitHub being down,
+is left as a crash: the model learns only that the call failed (`Error executing tool get_ticket`), and the reason
+goes to the server's log.
+
+Try both from the command line:
+
+```bash
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/call --tool-name get_ticket --tool-arg number=8
+
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/call --tool-name get_ticket --tool-arg number=80
+```
+
+The tag before this one, `tool-design`, returns plain dicts and lets the missing ticket crash: ask Claude Code
+"Ticket 80 is the VAT one, I think. What is it waiting on?" on both to see the difference.
+
 ## Run it
 
 You need [uv](https://docs.astral.sh/uv/).
