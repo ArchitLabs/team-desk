@@ -3,7 +3,6 @@
 The tickets are the GitHub issues of one repository.
 """
 import logging
-from typing import Literal
 
 import httpx2
 from mcp.server import MCPServer
@@ -26,47 +25,25 @@ async def github(path: str, **params) -> list | dict:
         return response.json()
 
 
-def ticket(issue: dict) -> dict:
-    """The ticket fields of one GitHub issue."""
-    return {
-        "number": issue["number"],
-        "title": issue["title"],
-        "state": issue["state"],
-        "labels": [lb["name"] for lb in issue["labels"]],
-        "url": issue["html_url"],
-    }
+# An exercise: two tools as a first draft often names
+# them. What does Claude make of them?
+
+@mcp.tool()
+async def fetch(q: str = "all") -> list[dict]:
+    """Fetch items."""
+    log.info("fetch %s", q)
+    return await github("/issues", state=q,
+                        per_page=100)
 
 
 @mcp.tool()
-async def list_tickets(
-    state: Literal["open", "closed", "all"] = "open",
-    label: str | None = None,
-) -> list[dict]:
-    """List the team's tickets, newest first.
-
-    Pass a label to keep only the tickets with it.
-    """
-    log.info("list_tickets %s %s", state, label)
-    params = {"state": state, "per_page": 50}
-    if label:
-        params["labels"] = label
-    issues = await github("/issues", **params)
-    # GitHub lists pull requests as issues too
-    return [ticket(i) for i in issues
-            if "pull_request" not in i]
-
-
-@mcp.tool()
-async def get_ticket(number: int) -> dict:
-    """Get one ticket, with its description and comments."""
-    log.info("get_ticket %s", number)
-    issue = await github(f"/issues/{number}")
-    comments = await github(f"/issues/{number}/comments")
-    return {
-        **ticket(issue),
-        "description": issue["body"] or "",
-        "comments": [c["body"] for c in comments],
-    }
+async def get(id: int) -> dict:
+    """Get one."""
+    log.info("get %s", id)
+    issue = await github(f"/issues/{id}")
+    issue["comments"] = await github(
+        f"/issues/{id}/comments")
+    return issue
 
 
 if __name__ == "__main__":
