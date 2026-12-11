@@ -5,15 +5,28 @@ An MCP server that gives Claude your team's tickets.
 Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
 
 Team Desk is one Python file, `server.py`, built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
-v2. It has two read-only tools over the GitHub issues of the public repository `ArchitLabs/demo-service`:
+v2. It has three read-only tools over the GitHub issues of the public repository `ArchitLabs/demo-service`:
 
 | Tool | What it does |
 |---|---|
-| `list_tickets` | Lists tickets, newest first; filter by state or by a label such as `release-blocker` |
-| `get_ticket` | Gets one ticket with its description and comments |
+| `list_tickets` | Lists tickets, newest first: by state, or every ticket with one label such as `release-blocker` |
+| `search_tickets` | Finds tickets, open or closed, whose title or description contains some words, such as `VAT` |
+| `get_ticket` | Reads one ticket in full: its labels, description and every comment |
 
 Each tool is a Python function: its type hints become the tool's input schema and its docstring becomes the tool's
 description.
+
+## How the tools are designed
+
+A model picks a tool by reading its name and description, so each one says what it does and when to use it, and
+each argument that needs it has a description (`Field(description=...)`). The lists return only the fields a model
+needs (number, title, state, labels) and at most `limit` tickets; `get_ticket` returns one ticket in full. Every tool
+is marked `readOnlyHint` (`ToolAnnotations(read_only_hint=True)`): it changes nothing, so a client such as Claude Code
+may run several calls at once. A hint is only a hint: a client should trust it only from a server it trusts.
+
+The commit before the tag `tool-design` is an exercise: the same server with two vague tools, `fetch` and `get`,
+that pass GitHub's raw issues straight through. Check it out (`git checkout tool-design~1`) and ask Claude Code
+"Is there a ticket about VAT? What is it waiting on?" to see what vague tools cost.
 
 ## Run it
 
