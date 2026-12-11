@@ -35,6 +35,15 @@ Then ask Claude about the tickets, or check the connection with `/mcp`.
 
 The server logs to stderr. Never print to stdout in a stdio server: stdout carries the protocol's messages.
 
+## Ask it yourself
+
+`ask.py` is a small MCP client. It starts `server.py` the way Claude Code does and asks for its tools:
+
+```bash
+uv run ask.py                # every tool's name and first line
+uv run ask.py list_tickets   # one tool, as the client receives it
+```
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server.
