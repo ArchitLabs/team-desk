@@ -4,16 +4,20 @@ An MCP server that gives Claude your team's tickets.
 
 Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
 
-Today Team Desk has two read-only tools over the GitHub issues of one repository:
+Team Desk is one Python file, `server.py`, built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
+v2. It has two read-only tools over the GitHub issues of the public repository `ArchitLabs/demo-service`:
 
 | Tool | What it does |
 |---|---|
 | `list_tickets` | Lists tickets, newest first; filter by state or by a label such as `release-blocker` |
 | `get_ticket` | Gets one ticket with its description and comments |
 
+Each tool is a Python function: its type hints become the tool's input schema and its docstring becomes the tool's
+description.
+
 ## Run it
 
-You need Python 3.11+ and [uv](https://docs.astral.sh/uv/).
+You need [uv](https://docs.astral.sh/uv/).
 
 ```bash
 git clone https://github.com/ArchitLabs/team-desk.git
@@ -21,22 +25,15 @@ cd team-desk
 uv sync
 ```
 
-Add it to Claude Code (it runs as a local process over stdio):
+Add it to Claude Code. It runs as a local process, and Claude Code talks to it over stdin and stdout (stdio):
 
 ```bash
-claude mcp add team-desk -- uv run --directory "$PWD" server.py
+claude mcp add --transport stdio team-desk -- uv run --directory "$PWD" server.py
 ```
 
-Then ask Claude about your tickets, or check the connection with `/mcp`.
+Then ask Claude about the tickets, or check the connection with `/mcp`.
 
-## Settings
-
-| Variable | Default | Meaning |
-|---|---|---|
-| `TEAM_DESK_REPO` | `ArchitLabs/demo-service` | The repository whose issues are the tickets (`owner/name`) |
-| `GITHUB_TOKEN` | unset | Optional. Raises GitHub's rate limit; a public repository works without it |
-
-Never put a token in a file you commit.
+The server logs to stderr. Never print to stdout in a stdio server: stdout carries the protocol's messages.
 
 ## Versions
 
