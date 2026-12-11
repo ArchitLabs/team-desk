@@ -49,7 +49,7 @@ async def list_tickets(
     log.info("list_tickets %s %s", state, label)
     params = {"state": state, "per_page": 50}
     if label:
-        params["label"] = label
+        params["labels"] = label
     issues = await github("/issues", **params)
     # GitHub lists pull requests as issues too
     return [ticket(i) for i in issues

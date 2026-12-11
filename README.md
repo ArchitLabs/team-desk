@@ -35,6 +35,33 @@ Then ask Claude about the tickets, or check the connection with `/mcp`.
 
 The server logs to stderr. Never print to stdout in a stdio server: stdout carries the protocol's messages.
 
+## Check it with the MCP Inspector
+
+Before Claude sees a change, call the tools yourself. The
+[MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) is the
+reference tool for testing MCP servers: a client with no model. It needs
+Node.js 22.23.4+, 24.22.1+ or 26.12.1+.
+
+Open it in your browser, from the project's folder:
+
+```bash
+npx @modelcontextprotocol/inspector uv run server.py
+```
+
+It prints an address with a token. Keep the token private: the Inspector
+can start programs on your machine, and the token guards that.
+
+Or check from the command line:
+
+```bash
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/list
+
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/call --tool-name list_tickets \
+  --tool-arg label=release-blocker
+```
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server.
