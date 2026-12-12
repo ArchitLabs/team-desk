@@ -4,8 +4,8 @@ An MCP server that gives Claude your team's tickets and runbooks.
 
 Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
 
-Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has six tools:
-five over a team's tickets in one of two systems, the GitHub issues of a repository (by default the public
+Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has seven tools:
+six over a team's tickets in one of two systems, the GitHub issues of a repository (by default the public
 `ArchitLabs/demo-service`) or the work items of a Jira project, and one that searches the team's runbooks. The
 runbooks are also resources, and a prompt triages a ticket with the runbook that fits it.
 
@@ -13,6 +13,7 @@ runbooks are also resources, and a prompt triages a ticket with the runbook that
 |---|---|
 | `list_tickets` | Lists tickets, newest first: by state, or every ticket with one label such as `release-blocker` |
 | `search_tickets` | Finds tickets, open or closed, whose title or description contains some words, such as `VAT` |
+| `search_all` | Finds tickets by their words, comments included: slow, so it reports progress, stops when cancelled, and returns a page at a time |
 | `get_ticket` | Reads one ticket in full: its labels, description and every comment |
 | `create_ticket` | Files a new ticket, with a title, a description and labels, and asks the user for its priority |
 | `add_comment` | Adds a comment to one ticket |
@@ -179,6 +180,42 @@ The runbooks are demo content for the demo-service tickets. Replace them with yo
 
 The commit before the tag `docs` is an exercise: everything but the completion handler. Claude Code's `@` menu offers
 the template, and nothing to fill it with.
+
+## A long tool: progress, cancellation and pages
+
+`search_tickets` reads one list. `search_all` also reads every ticket's comments, and that is one request a ticket,
+one ticket at a time: on a project with thousands of tickets it takes minutes. Three things keep it usable:
+
+- **Progress.** The tool takes a `Context` (the model never sees it) and calls `ctx.report_progress(read,
+  total=len(todo), message=...)` after each ticket. A client that sent a `progressToken` with the call gets a
+  `notifications/progress` for each; one that did not gets nothing, and the call is unchanged. Claude Code sends a
+  token with every call and shows the message under the call, with a percentage.
+- **Cancellation.** When the client gives up on the call (Claude Code sends `notifications/cancelled` when you stop
+  it, or when its time limit runs out), the SDK cancels the handler: the `await` it is in raises and the loop
+  stops reading. An `async` tool needs no code for that. The `finally` logs how far it got, however it ended. (A
+  plain `def` tool runs in a thread and must call `anyio.from_thread.check_cancelled()` between units of work.)
+- **Pages.** It returns at most `PAGE` matches and a `next_cursor`. The cursor is opaque to the client: here the
+  words and the last ticket read, base64-encoded. Called again with it, the search goes on from that ticket instead
+  of starting again. A cursor that is not from the same search is refused as a tool error. `PAGE` is 3 so that the
+  demo's few tickets fill two pages. This is the tool's own paging; the protocol's cursor pages the `*/list`
+  requests, which an `MCPServer` answers in one page.
+
+`TEAMDESK_DEMO_PACE` (seconds, default 0) waits that long before each ticket's read, so the demo project's seven
+tickets take as long as a big project's search would. Leave it unset for real use.
+
+```bash
+claude mcp add --transport stdio --env TEAMDESK_DEMO_PACE=5 team-desk -- uv run --directory "$PWD" server.py
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/call --tool-name search_all --tool-arg text=quote
+```
+
+The commit before the tag `long-tools` is an exercise: the same search with no progress and no pages. Check it out
+(`git checkout long-tools~1`) and ask Claude Code "Which tickets mention finance, comments included?": forty seconds
+of nothing on screen. Then add the progress yourself.
+
+The MCP Tasks extension (`io.modelcontextprotocol/tasks`) goes further: the server answers at once with a task
+handle and the client polls for the result, which survives a dropped connection. Claude Code supports it; the
+Python SDK does not implement it yet, so Team Desk keeps the call open and reports progress.
 
 ## Run it
 

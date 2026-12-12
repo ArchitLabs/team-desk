@@ -7,6 +7,7 @@ TEAMDESK_BACKEND chooses the system when it starts.
 The runbooks are files in runbooks/ (docs.py), served
 as resources at docs://runbooks/{name}.
 """
+import base64
 import hashlib
 import json
 import logging
@@ -18,7 +19,8 @@ from typing import Annotated, Literal
 import anyio
 from mcp.server import MCPServer
 from mcp.server.mcpserver import (
-    AcceptedElicitation, Elicit, ElicitationResult, Resolve)
+    AcceptedElicitation, Context, Elicit, ElicitationResult,
+    Resolve)
 from mcp.server.mcpserver import Message, UserMessage
 from mcp.server.mcpserver.exceptions import (
     ResourceNotFoundError, ToolError)
@@ -178,29 +180,86 @@ async def comments_of(t: TicketText) -> list[str]:
     return await tickets.comments(t.number)
 
 
+class Found(BaseModel):
+    """One page of search_all's matches."""
+
+    tickets: list[Ticket]
+    next_cursor: str | None = Field(
+        description="More may match: call again with "
+        "this cursor. None: that was the last page")
+
+
+PAGE = 3   # matches a page: small, so a few tickets fill two
+
+
+def cursor_of(text: str, after: int) -> str:
+    """Where the next page starts. Opaque to the client:
+    the words, and the last ticket read."""
+    raw = json.dumps({"text": text, "after": after})
+    return base64.urlsafe_b64encode(raw.encode()).decode()
+
+
+def start_of(cursor: str | None, text: str) -> int | None:
+    """The ticket the last page ended on; None: the top."""
+    if cursor is None:
+        return None
+    try:
+        was = json.loads(base64.urlsafe_b64decode(cursor))
+        if was["text"] == text:
+            return int(was["after"])
+    except (ValueError, KeyError, TypeError):
+        pass
+    raise ToolError(
+        "Not a cursor from this search. Call search_all "
+        "again without one to start from the top.")
+
+
 @mcp.tool(title="Search every ticket", annotations=READ_ONLY)
 async def search_all(
     text: Annotated[str, Field(
         description="Words to find, such as finance")],
-) -> list[Ticket]:
+    ctx: Context,
+    cursor: Annotated[str | None, Field(
+        description="The next_cursor of the last page")] = None,
+) -> Found:
     """Find tickets by their words, comments included.
 
     Slower than search_tickets: it reads every
     ticket's comments, one ticket at a time. Use it
-    when the words may be only in a comment.
+    when the words may be only in a comment. Returns
+    a page of matches; when next_cursor is set, call
+    again with it for the rest.
     """
-    log.info("search_all %r", text)
+    after = start_of(cursor, text)
+    log.info("search_all %r from %s", text, after or "the top")
     words = text.lower()
     todo = await every("all")   # newest first
+    read = 0 if after is None else next(
+        (i for i, t in enumerate(todo) if t.number < after),
+        len(todo))
     found = []
-    for t in todo:
-        await anyio.sleep(PACE)
-        comments = await comments_of(t)
-        log.info("search_all: read #%s", t.number)
-        if any(words in s.lower() for s in
-               [t.title, t.description, *comments]):
-            found.append(brief(t))
-    return found
+    try:
+        for t in todo[read:]:
+            await anyio.sleep(PACE)
+            comments = await comments_of(t)
+            read += 1
+            log.info("search_all: read #%s", t.number)
+            # progress: a client that asked sees it now
+            await ctx.report_progress(
+                read, total=len(todo),
+                message=f"Read ticket #{t.number}, "
+                f"{read} of {len(todo)}")
+            if any(words in s.lower() for s in
+                   [t.title, t.description, *comments]):
+                found.append(brief(t))
+            if len(found) == PAGE and read < len(todo):
+                return Found(tickets=found,
+                             next_cursor=cursor_of(text, t.number))
+        return Found(tickets=found, next_cursor=None)
+    finally:
+        # however it ends: done, failed, or cancelled
+        log.info("search_all %r: read %s of %s tickets",
+                 text, read, len(todo))
 
 
 @mcp.tool(title="Get a ticket", annotations=READ_ONLY)
