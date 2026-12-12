@@ -3,7 +3,7 @@
 `uv run triage.py` works through the release-blockers
 on its own: the Claude Agent SDK runs the loop, Team
 Desk is its hands, and only Team Desk's read tools
-are allowed (not yet: see the README).
+are allowed.
 `uv run triage.py status` shows Team Desk's status,
 with no model call.
 """
@@ -20,6 +20,8 @@ from claude_agent_sdk import (
 
 # Team Desk, one folder up, run as a subprocess: stdio
 DESK = Path(__file__).resolve().parent.parent
+READS = ["list_tickets", "search_tickets",
+         "get_ticket", "search_docs"]
 
 OPTIONS = ClaudeAgentOptions(
     mcp_servers={"team-desk": {
@@ -29,8 +31,8 @@ OPTIONS = ClaudeAgentOptions(
         # it inherits our environment, plus env
         "env": {"TEAMDESK_BACKEND": os.environ.get(
             "TEAMDESK_BACKEND", "github")}}},
-    # let it work without stopping to ask
-    permission_mode="acceptEdits",
+    # approve the read tools, and nothing else
+    allowed_tools=[f"mcp__team-desk__{t}" for t in READS],
     tools=[],               # no built-in tools at all
     strict_mcp_config=True,  # only the servers above
     setting_sources=[],      # no settings files
@@ -67,7 +69,8 @@ def show(message) -> None:
             print(f"server {s['name']}: {s['status']}")
         seen = [t for t in message.data.get("tools", [])
                 if t.startswith("mcp__")]
-        print(f"Claude sees {len(seen)} tools")
+        print(f"Claude sees {len(seen)} tools,"
+              f" {len(READS)} allowed")
     elif isinstance(message, AssistantMessage):
         for block in message.content:
             if isinstance(block, ToolUseBlock):
