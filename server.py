@@ -2,7 +2,10 @@
 
 The tickets are the GitHub issues of one repository.
 """
+import json
 import logging
+import os
+from pathlib import Path
 from typing import Annotated, Literal
 
 import httpx2
@@ -13,15 +16,23 @@ from pydantic import BaseModel, Field
 
 REPO = "ArchitLabs/demo-service"
 API = f"https://api.github.com/repos/{REPO}"
+# Writes need a token. Without one, they go to the
+# outbox file instead: a dry run, nothing on GitHub.
+TOKEN = os.environ.get("GITHUB_TOKEN")
+OUTBOX = Path(__file__).with_name("outbox.json")
 
 # stdout carries the protocol, so log to stderr
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("team-desk")
 
+DRY_RUN = (" No GitHub token, so writes are a dry "
+           "run: they go to outbox.json, numbered from "
+           "101, and the reads show them.")
 mcp = MCPServer(
     "Team Desk",
     instructions="The team's tickets: GitHub issues of "
-    f"{REPO}. Find, list and read them here.",
+    f"{REPO}. Find, read, file and comment on them."
+    + ("" if TOKEN else DRY_RUN),
 )
 
 # A hint for the client: these tools change nothing
@@ -64,12 +75,53 @@ def ticket(issue: dict) -> Ticket:
     )
 
 
+# ── Dry run: no token, so writes go to outbox.json ──
+
+def outbox() -> list[dict]:
+    """Everything a dry run wrote, oldest first."""
+    if not OUTBOX.exists():
+        return []
+    return json.loads(OUTBOX.read_text())
+
+
+def dry_run_issues() -> list[dict]:
+    """The outbox's tickets shaped like GitHub's
+    issues, newest first, so the reads see them."""
+    items = outbox()
+    return [{**i, "state": "open",
+             "labels": [{"name": n} for n in i["labels"]],
+             "comments": [c["body"] for c in items
+                          if c["kind"] == "comment"
+                          and c["number"] == i["number"]]}
+            for i in reversed(items) if i["kind"] == "ticket"]
+
+
+def to_outbox(item: dict) -> int:
+    """Keep one write in outbox.json. Its tickets
+    are numbered from 101."""
+    items = outbox()
+    if item["kind"] == "ticket":
+        item["number"] = 1 + max(
+            [i["number"] for i in items
+             if i["kind"] == "ticket"], default=100)
+    items.append(item)
+    OUTBOX.write_text(json.dumps(items, indent=2))
+    return item["number"]
+
+
 async def issues(state: str, **params) -> list[dict]:
     """The repository's issues (GitHub lists pull
-    requests as issues too: they are left out)."""
+    requests as issues too: they are left out), and
+    in a dry run the outbox's tickets first."""
     found = await github("/issues", state=state,
                          per_page=100, **params)
-    return [i for i in found if "pull_request" not in i]
+    found = [i for i in found if "pull_request" not in i]
+    if TOKEN or state == "closed":
+        return found
+    label = params.get("labels")
+    mine = [i for i in dry_run_issues() if not label
+            or label in [lb["name"] for lb in i["labels"]]]
+    return mine + found
 
 
 @mcp.tool(title="List tickets", annotations=READ_ONLY)
@@ -117,6 +169,13 @@ async def get_ticket(number: int) -> TicketDetail:
     comment. Use it once a list or search finds it.
     """
     log.info("get_ticket %s", number)
+    if not TOKEN and number > 100:   # a dry run's ticket
+        for i in dry_run_issues():
+            if i["number"] == number:
+                return TicketDetail(
+                    **ticket(i).model_dump(),
+                    description=i["body"],
+                    comments=i["comments"])
     try:
         issue = await github(f"/issues/{number}")
     except httpx2.HTTPStatusError as e:
@@ -130,12 +189,74 @@ async def get_ticket(number: int) -> TicketDetail:
         raise ToolError(
             f"#{number} is a pull request, not a ticket.")
     comments = await github(f"/issues/{number}/comments")
+    if not TOKEN:   # and a dry run's comments on it
+        comments += [c for c in outbox()
+                     if c["kind"] == "comment"
+                     and c["number"] == number]
     return TicketDetail(
         **ticket(issue).model_dump(),
         description=issue["body"] or "",
         comments=[c["body"] for c in comments],
     )
 
+
+# ── Writes ─────────────────────────────────────────
+
+class Filed(BaseModel):
+    """What a write made."""
+
+    number: int
+    url: str = Field(
+        description="On GitHub, or outbox.json (dry run)")
+
+
+async def post(path: str, body: dict) -> dict:
+    """POST to the repository's GitHub API."""
+    async with httpx2.AsyncClient(
+        base_url=API,
+        headers={"Authorization": f"Bearer {TOKEN}"},
+    ) as client:
+        response = await client.post(path, json=body)
+        response.raise_for_status()
+        return response.json()
+
+
+@mcp.tool(title="Create a ticket")
+async def create_ticket(
+    title: str, description: str,
+    labels: list[str] = [],
+) -> Filed:
+    """File a new ticket.
+
+    Use it when the user asks to file or open one.
+    Returns the new ticket's number and address.
+    """
+    log.info("create_ticket %r", title)
+    issue = {"title": title, "labels": labels,
+             "body": description}
+    if not TOKEN:
+        number = to_outbox({"kind": "ticket", **issue})
+        return Filed(number=number, url="outbox.json")
+    made = await post("/issues", issue)
+    return Filed(number=made["number"],
+                 url=made["html_url"])
+
+
+@mcp.tool(title="Comment on a ticket")
+async def add_comment(number: int, text: str) -> Filed:
+    """Add a comment to one ticket, by its number.
+
+    Use it to record news on a ticket, such as who
+    is now working on it.
+    """
+    log.info("add_comment %s", number)
+    if not TOKEN:
+        to_outbox({"kind": "comment", "number": number,
+                   "body": text})
+        return Filed(number=number, url="outbox.json")
+    made = await post(f"/issues/{number}/comments",
+                      {"body": text})
+    return Filed(number=number, url=made["html_url"])
 
 if __name__ == "__main__":
     log.info("Team Desk is running on stdio")
