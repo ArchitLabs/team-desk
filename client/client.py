@@ -1,12 +1,15 @@
 """A client of Team Desk's own.
 
 `uv run client.py` starts Team Desk, lists its tools
-and calls one: no model anywhere.
+and calls one: no model anywhere. With TEAMDESK_URL set
+(http://127.0.0.1:8000/mcp), it connects to a Team Desk
+that is already running instead.
 `uv run client.py ask "..."` puts Claude in the loop,
 by hand: the tools go to Claude, Claude asks for a
 call, this script makes it.
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -15,10 +18,13 @@ from anthropic import Anthropic
 from mcp import Client, StdioServerParameters
 from mcp.types import TextContent
 
-# Team Desk, one folder up, run as a subprocess: stdio
-TEAM_DESK = StdioServerParameters(
-    command="uv", args=["run", "server.py"],
-    cwd=Path(__file__).resolve().parent.parent)
+# Team Desk at a URL, when TEAMDESK_URL names one:
+# Streamable HTTP. Otherwise one folder up, run as a
+# subprocess: stdio. Client works out which from the type.
+TEAM_DESK = os.environ.get("TEAMDESK_URL") or (
+    StdioServerParameters(
+        command="uv", args=["run", "server.py"],
+        cwd=Path(__file__).resolve().parent.parent))
 
 
 async def tour() -> None:

@@ -6,6 +6,9 @@ only to the Tickets interface (tickets.py), and
 TEAMDESK_BACKEND chooses the system when it starts.
 The runbooks are files in runbooks/ (docs.py), served
 as resources at docs://runbooks/{name}.
+
+`uv run server.py` serves one client over stdio;
+`uv run server.py --http` serves Streamable HTTP.
 """
 import base64
 import hashlib
@@ -569,5 +572,12 @@ async def triage(
 
 
 if __name__ == "__main__":
-    log.info("Team Desk is running on stdio")
-    mcp.run(transport="stdio")
+    if sys.argv[1:] == ["--http"]:
+        # A service on a port, for every client that
+        # can reach it
+        log.info("Team Desk is listening on port 8000")
+        mcp.run(transport="streamable-http",
+                host="0.0.0.0", port=8000)
+    else:
+        log.info("Team Desk is running on stdio")
+        mcp.run(transport="stdio")
