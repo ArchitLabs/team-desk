@@ -525,6 +525,44 @@ SDK's default, one key per process.
 `calls.py` and `file.py` read nothing from GitHub, and `file.py`'s ticket is a dry run in `outbox.json`. They need
 uv and no API key. Stop the proxy with Ctrl+C: it stops both copies.
 
+## An older tutorial's three tricks
+
+`older-tutorial/` is a small server written the way older tutorials teach three MCP features, beside the same jobs
+done the supported way. The current spec deprecates all three (Roots, Sampling and Logging, SEP-2577): they still
+work for clients on the older protocol, and new code should not use them. Team Desk itself is unchanged: it already
+does each job the supported way.
+
+```bash
+cd older-tutorial
+uv run server.py           # the older tutorial, on http://127.0.0.1:8000/mcp
+```
+
+In another terminal, in `older-tutorial/`:
+
+```bash
+uv run -q try.py           # the current protocol: sampling and roots fail, the log line never arrives
+uv run -q try.py legacy    # the older protocol: roots and the log line work; sampling needs a client with a model
+```
+
+`server.py` asks the client for a model call (`ctx.session.create_message`), for its folders
+(`ctx.session.list_roots`) and to take its log lines (`ctx.info`). On the current protocol a server cannot send a
+request to the client, so the first two fail, and a server sends log lines only for a request that asks for them
+(`io.modelcontextprotocol/logLevel` in `_meta`: `index-info.json`); `logging/setLevel` is gone (`setlevel.json`).
+The SDK prints an `MCPDeprecationWarning` the first time each one runs.
+
+`replaced.py` does the same three jobs with nothing asked of the client: `summarize` calls the model provider's API
+with the server's own key (`ANTHROPIC_API_KEY`; without one it says so and calls nothing), the folders come from the
+server's configuration (`PROJECT_FOLDERS`) or a tool parameter, and log lines go to stderr. Stop `server.py` and run
+`uv run replaced.py`, then `uv run -q try.py` again. Team Desk does the same: its ticket system comes from its
+configuration (`TEAMDESK_BACKEND`, `GITHUB_REPO`), its runbooks are resource URIs (`docs://runbooks/{name}`), what to
+search for is a tool parameter, it logs to stderr, and the model call lives in the agent (`agent/triage.py`).
+
+`python3 peek.py` starts `server.py` and listens on port 8001 in front of it, and prints what each client says it
+can do when it introduces itself. Add it to Claude Code (`claude mcp add --transport http tutorial
+http://127.0.0.1:8001/mcp`) and run `claude mcp list`: Claude Code 2.1.332 offers roots and elicitation, and not sampling.
+
+Nothing here reads GitHub or calls a model. It needs uv and no API key.
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server.
