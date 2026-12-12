@@ -49,6 +49,7 @@ import docs
 from auth import KeycloakTokens
 from github_backend import GitHub
 from jira_backend import Jira
+from local_backend import Local
 from tickets import Ticket, TicketDetail, TicketText, Tickets
 
 OUTBOX = Path(__file__).with_name("outbox.json")
@@ -62,15 +63,17 @@ logging.getLogger("httpx2").setLevel(logging.WARNING)
 
 def connect() -> Tickets:
     """The ticket system TEAMDESK_BACKEND names:
-    github (the default) or jira."""
+    github (the default), jira, or local (a file)."""
     match os.environ.get("TEAMDESK_BACKEND", "github"):
         case "github":
             return GitHub.from_env()
         case "jira":
             return Jira.from_env()
+        case "local":
+            return Local.from_env()
         case other:
             sys.exit(f"TEAMDESK_BACKEND={other!r}: "
-                     "use github or jira")
+                     "use github, jira or local")
 
 
 tickets = connect()
