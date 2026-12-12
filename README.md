@@ -1,12 +1,13 @@
 # Team Desk
 
-An MCP server that gives Claude your team's tickets.
+An MCP server that gives Claude your team's tickets and runbooks.
 
 Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
 
-Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has five tools,
-three that read and two that write, over a team's tickets in one of two systems: the GitHub issues of a repository
-(by default the public `ArchitLabs/demo-service`), or the work items of a Jira project.
+Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has six tools:
+five over a team's tickets in one of two systems, the GitHub issues of a repository (by default the public
+`ArchitLabs/demo-service`) or the work items of a Jira project, and one that searches the team's runbooks. The
+runbooks are also resources, and a prompt triages a ticket with the runbook that fits it.
 
 | Tool | What it does |
 |---|---|
@@ -15,6 +16,7 @@ three that read and two that write, over a team's tickets in one of two systems:
 | `get_ticket` | Reads one ticket in full: its labels, description and every comment |
 | `create_ticket` | Files a new ticket, with a title, a description and labels, and asks the user for its priority |
 | `add_comment` | Adds a comment to one ticket |
+| `search_docs` | Finds runbooks by their words, and returns a link to each |
 
 Each tool is a Python function: its type hints become the tool's input schema and its docstring becomes the tool's
 description.
@@ -131,6 +133,52 @@ missing. The same token that reads can write, so Jira's writes are a dry run unt
 
 The commit before the tag `two-backends` is an exercise: the Jira backend reads a description as if it were text,
 like GitHub's. Jira sends a document, so every read on Jira fails, and the reason is only in the server's log.
+
+## Docs: runbooks as resources, a search and a prompt
+
+A team has runbooks as well as tickets: what to do before a release, how VAT is set for a new country, how the bulk
+discount works. Team Desk keeps them as Markdown files in `runbooks/` (`docs.py`) and offers them in the three ways
+MCP has, each chosen by someone else:
+
+| | What | Who decides when it is used |
+|---|---|---|
+| Resources | `docs://index` (the list) and the template `docs://runbooks/{name}` (one runbook) | the application, and through it the user |
+| A tool | `search_docs`: finds runbooks by their words and returns a **link** to each (`resource_link`), not its text | the model |
+| A prompt | `triage`: gathers one ticket and the runbook that fits it into the conversation | the user, from a menu |
+
+A resource has an address instead of a name. `docs://runbooks/{name}` is a **URI template**: one function serves every
+runbook, so adding a runbook is adding a file. A template is not in `resources/list` (it is in
+`resources/templates/list`), because the server cannot list every value of `{name}` there; instead it **completes**
+the name as you type it (`@mcp.completion()`). A name that leaves the folder, such as `../server`, is refused before
+the function runs, and a name with no file gets the error a missing resource must get (`-32602`).
+
+`search_docs` returns links so a search stays small: the model reads only the runbook it needs, by its address.
+
+`triage` is a recipe. When you run it, the server reads the ticket from the tracker, picks the runbook whose
+`Keywords:` the ticket mentions most, and returns them as messages, the runbook as an embedded resource. Your client
+puts them in the conversation as your turn, and the model starts with both already there.
+
+In Claude Code:
+
+- type `@team-desk:` to see the runbooks: `docs://index`, and the template, whose names Team Desk completes as you
+  type `docs://runbooks/`. Claude reads the one you mention;
+- type `/team-desk:` to see `/team-desk:triage (MCP)`. Pick it with Tab: it becomes `/mcp__team-desk__triage`, then
+  give the ticket's number, `/mcp__team-desk__triage 8`.
+
+Or from the command line:
+
+```bash
+npx @modelcontextprotocol/inspector --cli uv run server.py --method resources/templates/list
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method resources/read --uri docs://runbooks/vat-rates
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method prompts/get --prompt-name triage --prompt-args number=8
+```
+
+The runbooks are demo content for the demo-service tickets. Replace them with your team's.
+
+The commit before the tag `docs` is an exercise: everything but the completion handler. Claude Code's `@` menu offers
+the template, and nothing to fill it with.
 
 ## Run it
 

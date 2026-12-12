@@ -23,7 +23,8 @@ from mcp.server.mcpserver.exceptions import (
     ResourceNotFoundError, ToolError)
 from mcp.shared.exceptions import MCPError
 from mcp.types import (
-    INVALID_PARAMS, EmbeddedResource, ResourceLink,
+    INVALID_PARAMS, Completion, EmbeddedResource,
+    ResourceLink, ResourceTemplateReference,
     TextContent, TextResourceContents, ToolAnnotations)
 from pydantic import BaseModel, Field
 
@@ -388,6 +389,20 @@ def runbook(name: str) -> str:
             f"No runbook named {name!r}. "
             "docs://index lists them.")
     return found
+
+
+@mcp.completion()
+async def complete(ref, argument, context,
+                   ) -> Completion | None:
+    """Suggestions while the user types a runbook's
+    name in docs://runbooks/{name}."""
+    if (isinstance(ref, ResourceTemplateReference)
+            and argument.name == "name"):
+        log.info("complete name %r", argument.value)
+        return Completion(values=[
+            n for n in docs.names()
+            if n.startswith(argument.value)])
+    return None
 
 
 @mcp.tool(title="Search the docs", annotations=READ_ONLY)
