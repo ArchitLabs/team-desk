@@ -1,5 +1,7 @@
 # Team Desk
 
+[![tests](https://github.com/ArchitLabs/team-desk/actions/workflows/tests.yml/badge.svg)](https://github.com/ArchitLabs/team-desk/actions/workflows/tests.yml)
+
 An MCP server that gives Claude your team's tickets and runbooks.
 
 Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
@@ -216,6 +218,39 @@ of nothing on screen. Then add the progress yourself.
 The MCP Tasks extension (`io.modelcontextprotocol/tasks`) goes further: the server answers at once with a task
 handle and the client polls for the result, which survives a dropped connection. Claude Code supports it; the
 Python SDK does not implement it yet, so Team Desk keeps the call open and reports progress.
+
+## Tests: no model, no network
+
+`uv run pytest` checks every tool, resource and prompt in well under a second, with no model, no token and nothing
+sent to GitHub or Jira:
+
+- **The test stands where Claude stands.** The SDK's `Client`, given the server object itself (`Client(server.mcp)`),
+  connects in memory: no process, no port, but the call still goes through the real protocol layer, listed,
+  validated and run as it would be over stdio. It negotiates the current protocol, 2026-07-28.
+  `raise_exceptions=True` shows a failure outside a tool as it really is, instead of the generic error a remote
+  caller gets.
+- **Fakes stand where GitHub and Jira stand.** `tests/fakes.py` answers GitHub's and Jira's HTTP in memory, each in
+  its own shape (Jira's text as documents), and Team Desk's real backends run against them unchanged. Every ticket
+  test runs twice, `[github]` and `[jira]`, with the same five tickets: the same question must get the same answer
+  from either system.
+- **The test plays the user too.** `create_ticket` asks for a priority; the client's `elicitation_callback` answers
+  it, and the dry run's write goes to a file of the test's own.
+- **A deprecated call fails a test.** `filterwarnings = ["error::mcp.MCPDeprecationWarning"]` in `pyproject.toml`
+  turns the SDK's deprecation warning into an error, so a tool that calls, say, `ctx.info()` (protocol logging,
+  deprecated in 2026-07-28) returns `Error executing tool ...` and its test fails.
+
+```bash
+uv sync
+uv run pytest -v
+```
+
+GitHub Actions runs the same tests on every push (`.github/workflows/tests.yml`), then starts the real server over
+stdio with the Inspector's CLI: `tools/list --strict` fails the job on a tool schema other clients may not accept,
+and a tool error must exit `5`. The badge at the top is that workflow's last run.
+
+The commit before the tag `tests` is an exercise: the same suite, with a tidy-up of `search_all` that starts the
+second page at the cursor's ticket instead of after it. Run `uv run pytest` there: two tests fail, one on each
+system, and say which ticket came back twice.
 
 ## Run it
 

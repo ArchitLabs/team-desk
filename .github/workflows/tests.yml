@@ -1,0 +1,36 @@
+# Team Desk's checks, on every push: no model, no token,
+# nothing written to GitHub or Jira.
+name: tests
+on: [push, pull_request]
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    env:
+      INSPECTOR: npx -y @modelcontextprotocol/inspector@2.19.0 --cli
+    steps:
+      - uses: actions/checkout@v7
+      - uses: astral-sh/setup-uv@v7
+      - run: uv sync
+
+      # 1. In memory: the SDK's client calls every tool,
+      #    resource and prompt, on fake GitHub and fake Jira
+      - name: pytest
+        run: uv run pytest -v
+
+      # 2. Over stdio: the Inspector starts the real server
+      #    as a client would. A non-zero exit fails the job
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 24
+      - name: Inspector CLI
+        run: |
+          $INSPECTOR uv run server.py --method tools/list --strict > /dev/null
+          $INSPECTOR uv run server.py --method tools/call \
+            --tool-name search_docs --tool-arg text=VAT > /dev/null
+          # a tool error must exit 5, never 0
+          code=0
+          $INSPECTOR uv run server.py --method tools/call \
+            --tool-name search_all --tool-arg text=quote \
+            --tool-arg cursor=page-2 > /dev/null || code=$?
+          test "$code" -eq 5
