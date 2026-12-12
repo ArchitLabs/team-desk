@@ -1,0 +1,23 @@
+{
+  "realm": "team-desk",
+  "users": [
+    {
+      "username": "teammate",
+      "enabled": true,
+      "firstName": "Team",
+      "lastName": "Mate",
+      "email": "teammate@example.com",
+      "emailVerified": true,
+      "realmRoles": [
+        "default-roles-team-desk"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "cQD3hQdFdW6eTN8nb42b",
+          "temporary": false
+        }
+      ]
+    }
+  ]
+}

@@ -9,7 +9,10 @@ as resources at docs://runbooks/{name}.
 
 `uv run server.py` serves one client over stdio;
 `uv run server.py --http` serves Streamable HTTP at
-http://127.0.0.1:8000/mcp, to this machine only.
+http://127.0.0.1:8000/mcp, to this machine only. With
+TEAMDESK_ISSUER set to a Keycloak realm's URL, every
+HTTP request needs a token that realm issued for Team
+Desk (auth.py).
 """
 import base64
 import hashlib
@@ -22,6 +25,7 @@ from typing import Annotated, Literal
 
 import anyio
 from mcp.server import MCPServer
+from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import (
     AcceptedElicitation, Context, Elicit, ElicitationResult,
     Resolve)
@@ -38,6 +42,7 @@ from mcp.types import (
 from pydantic import BaseModel, Field
 
 import docs
+from auth import KeycloakTokens
 from github_backend import GitHub
 from jira_backend import Jira
 from tickets import Ticket, TicketDetail, TicketText, Tickets
@@ -70,6 +75,22 @@ log.info("tickets from %s", type(tickets).__name__)
 DRY_RUN = (" Writes are a dry run: they go to "
            "outbox.json, numbered from 101, and the "
            "reads show them.")
+
+# ── Sign-in: Keycloak signs people in, Team Desk ──
+# checks every token (HTTP only: stdio has no headers)
+ISSUER = os.environ.get("TEAMDESK_ISSUER")
+URL = os.environ.get("TEAMDESK_URL",
+                     "http://127.0.0.1:8000/mcp")
+signin = {}
+if ISSUER:
+    signin = dict(
+        token_verifier=KeycloakTokens(ISSUER, URL),
+        auth=AuthSettings(
+            issuer_url=ISSUER,         # who signs people in
+            resource_server_url=URL,   # Team Desk itself
+            required_scopes=["mcp:tools"],
+        ))
+
 mcp = MCPServer(
     "Team Desk",
     instructions="The team's tickets and runbooks. "
@@ -77,6 +98,7 @@ mcp = MCPServer(
     "runbooks with search_docs and read them at "
     "docs://runbooks/{name}."
     + ("" if tickets.writes else DRY_RUN),
+    **signin,
 )
 
 # A hint for the client: these tools change nothing
@@ -576,7 +598,7 @@ async def triage(
 
 # ── Over HTTP: this machine only ─────────────────
 
-PORT = 8000
+PORT = int(os.environ.get("TEAMDESK_PORT", "8000"))
 # Answer only requests addressed to this machine by
 # name. A web page that points its own name at
 # 127.0.0.1 (DNS rebinding) sends its own Host and
@@ -593,6 +615,11 @@ if __name__ == "__main__":
         # reach the port
         log.info("Team Desk is listening on "
                  "http://127.0.0.1:%s/mcp", PORT)
+        if ISSUER:
+            log.info("sign-in through %s", ISSUER)
+        else:
+            log.warning("no TEAMDESK_ISSUER: anyone who "
+                        "reaches the port can call it")
         mcp.run(transport="streamable-http",
                 host="127.0.0.1", port=PORT,
                 transport_security=LOCAL)
