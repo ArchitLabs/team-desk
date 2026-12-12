@@ -234,8 +234,9 @@ async def search_all(
     log.info("search_all %r from %s", text, after or "the top")
     words = text.lower()
     todo = await every("all")   # newest first
-    numbers = [t.number for t in todo]
-    read = 0 if after is None else numbers.index(after)
+    read = 0 if after is None else next(
+        (i for i, t in enumerate(todo) if t.number < after),
+        len(todo))
     found = []
     try:
         for t in todo[read:]:
