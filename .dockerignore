@@ -1,0 +1,11 @@
+# built fresh in the image (the uv guide: never copy .venv)
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+.git/
+# secrets and local state stay on the machine
+.env
+.wiki-token
+outbox.json
+two-copies/*.log

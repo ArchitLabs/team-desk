@@ -86,7 +86,7 @@
               "cimd-restrict-same-domain": false,
               "only-allow-confidential-client": false,
               "cimd-resource-indicator-allow-list": [
-                "http://127.0.0.1:8000/mcp"
+                "${TEAMDESK_URL:http://127.0.0.1:8000/mcp}"
               ]
             }
           }

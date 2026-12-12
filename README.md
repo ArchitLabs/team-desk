@@ -683,6 +683,83 @@ with another key, `401`; a token without the scope, `403`.
 The commit before the tag `oauth` is an exercise: the same code without `validate_token_resource=True`. Start it,
 read its warning, and send it the wiki's token.
 
+## Run it on a server
+
+Team Desk runs the same way on any small Linux server with Docker: one image, two copies of it behind
+[Caddy](https://caddyserver.com/) for HTTPS, and Keycloak beside them to sign people in. Everything is in the repo:
+
+| File | What it does |
+|---|---|
+| `Dockerfile` | Team Desk's image: Python 3.13 and [uv](https://docs.astral.sh/uv/guides/integration/docker/), the locked dependencies in their own layer, then the code; a user that is not root; a health check |
+| `app.py` | Team Desk as an ASGI app, for `uvicorn` in the container |
+| `compose.yaml` | Caddy, two copies of Team Desk, Keycloak, and Keycloak's Postgres database |
+| `deploy/Caddyfile` | HTTPS on 443 with a certificate Caddy gets and renews itself; which paths go to Keycloak; the copies in turn |
+| `deploy/keycloak/` | the realm's user, its password read from the environment |
+| `.env.example` | the settings and secrets the server needs; copy it to `.env` there |
+
+**What the server needs:** a DNS name with an A record pointing at it, and ports 80 and 443 open to the internet (80
+only answers the certificate check and redirects to https). Claude connects to a remote MCP server on port 443 only:
+a URL with another port, such as `https://teamdesk.example.com:8443/mcp`, does not connect.
+
+```bash
+git clone https://github.com/ArchitLabs/team-desk && cd team-desk
+cp .env.example .env            # fill it in: the name, the state key, three passwords
+docker compose up -d --build
+docker compose ps               # teamdesk-1 and teamdesk-2 healthy
+curl https://teamdesk.example.com/health
+```
+
+Then, from your laptop:
+
+```bash
+claude mcp add --transport http team-desk https://teamdesk.example.com/mcp
+claude mcp login team-desk
+```
+
+**The path of a request.** A client sends `POST https://teamdesk.example.com/mcp`. Caddy ends HTTPS and passes it on
+over plain HTTP, inside the server, to the next copy of Team Desk (round robin), with `X-Forwarded-Proto: https`.
+`app.py` runs under `uvicorn --proxy-headers`, so Team Desk knows the request came in over https; it trusts those
+headers from any address only because nothing but Caddy can reach the copies (`compose.yaml` publishes no port for
+them). Requests for the realm (`/realms/team-desk/…`, its metadata, the sign-in pages' `/resources/`) go to Keycloak
+instead. Keycloak's `/admin` and its `master` realm are not routed at all.
+
+**Team Desk's public name.** On `127.0.0.1` Team Desk answers only requests addressed to this machine (a DNS
+rebinding check). Behind a real name that same check refuses every request, `421 Invalid Host header`, before any MCP
+runs. `TEAMDESK_HOSTS` tells it the name to allow instead.
+
+**A health check that needs no token.** `GET /health` answers `{"status": "ok", "copy": "<container>"}`. The
+container's `HEALTHCHECK` calls it, `docker compose ps` shows the result, and Caddy waits for a healthy copy before
+it starts. Routes outside `/mcp` are never signed in, so it says nothing private.
+
+**Two copies, one key, one name.** On the current protocol a request carries everything it needs, so any copy can
+answer it. One thing still crosses copies: when a tool asks the user something (`create_ticket` asks for the
+priority), the answer comes back in a new request, maybe to the other copy, carrying the tool's state sealed by the
+copy that asked. Each copy makes its own key unless you give one, so the other copy cannot open it:
+`Invalid or expired requestState`, and in its log, `unknown key`. `TEAMDESK_STATE_KEY` gives every copy the same key
+(`RequestStateSecurity(keys=[...])` in `server.py`). The server's name, `Team Desk`, is the seal's audience, so it
+must be the same in every copy too: name the copies apart and the log says `audience` instead. Tokens need nothing
+shared: each copy checks them against Keycloak's published keys.
+
+What one copy writes to its own disk stays in that copy: with no `GITHUB_TOKEN`, writes are a dry run into
+`outbox.json`, inside the copy that filed them. With a token, both copies write to the same GitHub repository.
+
+**Keycloak behind the same name.** It runs in production mode (`start`) with `--hostname https://<name>`, so its
+issuer is the public address, and `--proxy-headers xforwarded`, so it believes Caddy about https. The realm files read
+`TEAMDESK_URL` (the one resource it puts in tokens) and `TEAMDESK_USER_PASSWORD` from the environment. Its database is
+Postgres: the `dev-file` database it uses by default is for development only.
+
+**More copies:** `docker compose up -d --scale teamdesk=3`. Caddy finds the copies by their DNS name (`dynamic a`)
+every five seconds.
+
+**Firewalls.** Claude Code connects from your own machine. The Claude apps (web, Desktop, mobile) connect to a remote
+server from Anthropic's infrastructure, from the addresses on its [IP addresses](https://platform.claude.com/docs/en/api/ip-addresses)
+page; a server behind a firewall must allow them. They are shared by every Anthropic customer, so they say a request
+came through Anthropic, not who sent it: the sign-in is still what decides. A server that must stay inside a private
+network can use an MCP tunnel instead (a research preview on the Claude Platform).
+
+The commit before the tag `deployed` is an exercise: the same deployment, with each copy's name in the server's name
+(`Team Desk (a)`, `Team Desk (b)`). File a ticket through two copies and read the log.
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server.

@@ -12,13 +12,15 @@ as resources at docs://runbooks/{name}.
 http://127.0.0.1:8000/mcp, to this machine only. With
 TEAMDESK_ISSUER set to a Keycloak realm's URL, every
 HTTP request needs a token that realm issued for Team
-Desk (auth.py).
+Desk (auth.py). Deployed, app.py serves it as copies
+behind an HTTPS proxy (compose.yaml).
 """
 import base64
 import hashlib
 import json
 import logging
 import os
+import socket
 import sys
 from pathlib import Path
 from typing import Annotated, Literal
@@ -28,7 +30,7 @@ from mcp.server import MCPServer
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import (
     AcceptedElicitation, Context, Elicit, ElicitationResult,
-    Resolve)
+    RequestStateSecurity, Resolve)
 from mcp.server.mcpserver import Message, UserMessage
 from mcp.server.mcpserver.exceptions import (
     ResourceNotFoundError, ToolError)
@@ -40,6 +42,8 @@ from mcp.types import (
     ResourceLink, ResourceTemplateReference,
     TextContent, TextResourceContents, ToolAnnotations)
 from pydantic import BaseModel, Field
+from starlette.requests import Request
+from starlette.responses import JSONResponse
 
 import docs
 from auth import KeycloakTokens
@@ -93,14 +97,27 @@ if ISSUER:
             validate_token_resource=True,
         ))
 
+# ── More than one copy ───────────────────────────
+# Which copy this is (the container's name, if not set)
+COPY = os.environ.get("TEAMDESK_COPY") or socket.gethostname()
+# A question a tool asks (create_ticket's priority) comes
+# back in a new request, maybe to another copy, with its
+# state sealed: every copy has the same key to open it.
+STATE_KEY = os.environ.get("TEAMDESK_STATE_KEY")
+copies = {}
+if STATE_KEY:
+    copies = dict(request_state_security=RequestStateSecurity(
+        keys=[STATE_KEY]))
+
 mcp = MCPServer(
-    "Team Desk",
+    f"Team Desk ({COPY})",   # which copy, in every log
     instructions="The team's tickets and runbooks. "
     "Find, read, file and comment on tickets; find "
     "runbooks with search_docs and read them at "
     "docs://runbooks/{name}."
     + ("" if tickets.writes else DRY_RUN),
     **signin,
+    **copies,
 )
 
 # A hint for the client: these tools change nothing
@@ -609,6 +626,28 @@ LOCAL = TransportSecuritySettings(
     allowed_hosts=["127.0.0.1:*", "localhost:*"],
     allowed_origins=["http://127.0.0.1:*",
                      "http://localhost:*"])
+
+# Deployed: answer only requests addressed to Team Desk's
+# public name (TEAMDESK_HOSTS, comma separated); anything
+# else is a 421, before any MCP runs.
+def public(hosts: list[str]) -> TransportSecuritySettings:
+    """Allow these names, with or without a port."""
+    return TransportSecuritySettings(
+        allowed_hosts=[a for h in hosts for a in (h, f"{h}:*")],
+        allowed_origins=[f"https://{h}" for h in hosts])
+
+
+HOSTS = [h for h in os.environ.get(
+    "TEAMDESK_HOSTS", "").split(",") if h]
+SECURITY = public(HOSTS) if HOSTS else LOCAL
+
+
+@mcp.custom_route("/health", methods=["GET"])
+async def health(request: Request) -> JSONResponse:
+    """For the proxy and the container: is this copy up?
+    Never signed in (no route outside /mcp is), so it says
+    nothing private: only that it runs, and which copy."""
+    return JSONResponse({"status": "ok", "copy": COPY})
 
 
 if __name__ == "__main__":
