@@ -25,6 +25,11 @@ class TicketText(Ticket):
     """A ticket and its description: what search reads."""
 
     description: str
+    author: str = Field(
+        default="", description="Who filed it, if known")
+    from_team: bool = Field(
+        default=False,
+        description="Filed by someone on the team")
 
 
 class TicketDetail(TicketText):
