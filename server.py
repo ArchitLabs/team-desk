@@ -1,8 +1,11 @@
-"""Team Desk: an MCP server for your team's tickets.
+"""Team Desk: an MCP server for your team's tickets
+and runbooks.
 
 The tickets live in GitHub or in Jira. The tools speak
 only to the Tickets interface (tickets.py), and
 TEAMDESK_BACKEND chooses the system when it starts.
+The runbooks are files in runbooks/ (docs.py), served
+as resources at docs://runbooks/{name}.
 """
 import hashlib
 import json
@@ -15,10 +18,16 @@ from typing import Annotated, Literal
 from mcp.server import MCPServer
 from mcp.server.mcpserver import (
     AcceptedElicitation, Elicit, ElicitationResult, Resolve)
-from mcp.server.mcpserver.exceptions import ToolError
-from mcp.types import ToolAnnotations
+from mcp.server.mcpserver import Message, UserMessage
+from mcp.server.mcpserver.exceptions import (
+    ResourceNotFoundError, ToolError)
+from mcp.shared.exceptions import MCPError
+from mcp.types import (
+    INVALID_PARAMS, EmbeddedResource, ResourceLink,
+    TextContent, TextResourceContents, ToolAnnotations)
 from pydantic import BaseModel, Field
 
+import docs
 from github_backend import GitHub
 from jira_backend import Jira
 from tickets import Ticket, TicketDetail, TicketText, Tickets
@@ -53,8 +62,10 @@ DRY_RUN = (" Writes are a dry run: they go to "
            "reads show them.")
 mcp = MCPServer(
     "Team Desk",
-    instructions="The team's tickets. Find, read, file "
-    "and comment on them."
+    instructions="The team's tickets and runbooks. "
+    "Find, read, file and comment on tickets; find "
+    "runbooks with search_docs and read them at "
+    "docs://runbooks/{name}."
     + ("" if tickets.writes else DRY_RUN),
 )
 
@@ -354,6 +365,95 @@ async def add_comment(
     await tickets.comment(number, body)
     return Filed(number=number,
                  url=tickets.address(number), new=True)
+
+# ── Docs: the runbooks, as resources ───────────────
+
+@mcp.resource("docs://index", title="Runbooks",
+              mime_type="text/markdown")
+def index() -> str:
+    """Every runbook: its address and its title."""
+    return "\n".join(f"- docs://runbooks/{n}: "
+                     f"{docs.title(n)}"
+                     for n in docs.names())
+
+
+@mcp.resource("docs://runbooks/{name}", title="Runbook",
+              mime_type="text/markdown")
+def runbook(name: str) -> str:
+    """One runbook, by its name, such as vat-rates."""
+    log.info("read runbook %s", name)
+    found = docs.text(name)
+    if found is None:
+        raise ResourceNotFoundError(
+            f"No runbook named {name!r}. "
+            "docs://index lists them.")
+    return found
+
+
+@mcp.tool(title="Search the docs", annotations=READ_ONLY)
+def search_docs(
+    text: Annotated[str, Field(
+        description="Words to find, such as VAT")],
+) -> list[ResourceLink | TextContent]:
+    """Find the team's runbooks by their words.
+
+    Returns a link to each match, best first; read
+    the one you need at its docs:// address.
+    """
+    log.info("search_docs %r", text)
+    found = docs.search(text)
+    if not found:
+        return [TextContent(
+            type="text", text=f"No runbook mentions "
+            f"{text!r}. docs://index lists them.")]
+    return [ResourceLink(
+        type="resource_link", name=n,
+        title=docs.title(n),
+        uri=f"docs://runbooks/{n}",
+        mime_type="text/markdown") for n in found]
+
+
+# ── Prompts: a recipe the user picks ───────────────
+
+@mcp.prompt(title="Triage a ticket")
+async def triage(
+    number: Annotated[int, Field(
+        description="The ticket's number, such as 8")],
+) -> list[Message]:
+    """Triage one ticket with the runbook that fits it."""
+    # the server gathers both before the model starts
+    found = await tickets.ticket(number)
+    if found is None:
+        raise MCPError(code=INVALID_PARAMS,
+                       message=f"No ticket #{number}.")
+    name = docs.best_for("\n".join(
+        [found.title, found.description,
+         *found.comments]))
+    log.info("prompt triage #%s: runbook %s",
+             number, name)
+    ticket = (
+        f"Ticket #{number}: {found.title}\n"
+        f"State: {found.state}. Labels: "
+        f"{', '.join(found.labels) or 'none'}.\n\n"
+        f"{found.description}\n"
+        + "".join(f"\nComment: {c}"
+                  for c in found.comments))
+    asked = [UserMessage(ticket)]
+    if name:
+        asked.append(UserMessage(EmbeddedResource(
+            type="resource",
+            resource=TextResourceContents(
+                uri=f"docs://runbooks/{name}",
+                mime_type="text/markdown",
+                text=docs.text(name)))))
+    asked.append(UserMessage(
+        "Triage this ticket with the runbook above: "
+        "does it block the release, what does the "
+        "runbook say to do, and what is the next "
+        "step? Both are above, so there is no need "
+        "to fetch them. Change nothing."))
+    return asked
+
 
 if __name__ == "__main__":
     log.info("Team Desk is running on stdio")
