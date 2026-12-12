@@ -213,6 +213,7 @@ ADDS_ONCE = ToolAnnotations(
 )
 Label = Literal["bug", "documentation",
                 "enhancement", "release-blocker"]
+Priority = Literal["low", "medium", "high", "urgent"]
 
 
 class Filed(BaseModel):
@@ -275,6 +276,7 @@ async def create_ticket(
         min_length=5, max_length=120)],
     description: Annotated[str, Field(
         min_length=1, max_length=5000)],
+    priority: Priority,
     labels: list[Label] = [],
 ) -> Filed:
     """File a new ticket.
@@ -284,16 +286,18 @@ async def create_ticket(
     Called again with the same title and description,
     it returns that ticket: never a duplicate.
     """
-    log.info("create_ticket %r", title)
+    log.info("create_ticket %r %s", title, priority)
     key = key_of("ticket", title.strip().lower(),
                  description.strip())
     if found := await made_before(key):
         log.info("create_ticket: already #%s", found.number)
         return found
+    body = f"Priority: {priority}\n\n{description}"
     issue = {"title": title, "labels": labels,
-             "body": marked(description, key)}
+             "body": marked(body, key)}
     if not TOKEN:
-        number = to_outbox({"kind": "ticket", **issue})
+        number = to_outbox({"kind": "ticket",
+                            "priority": priority, **issue})
         return Filed(number=number, url="outbox.json",
                      new=True)
     made = await post("/issues", issue)
