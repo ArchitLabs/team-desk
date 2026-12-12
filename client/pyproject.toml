@@ -1,0 +1,9 @@
+[project]
+name = "team-desk-client"
+version = "0.1.0"
+description = "A client of Team Desk's own: no model, then Claude in the loop"
+requires-python = ">=3.13"
+dependencies = [
+    "mcp<3",
+    "anthropic",
+]

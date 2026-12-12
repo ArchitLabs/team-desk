@@ -322,6 +322,34 @@ npx @modelcontextprotocol/inspector --cli uv run server.py \
   --tool-arg label=release-blocker
 ```
 
+## A client of your own: client/
+
+Claude Code is one client of Team Desk. `client/client.py` is another, in about thirty lines of the Python SDK's
+`Client`: it starts Team Desk as a subprocess over stdio (`StdioServerParameters`), lists its tools, and calls
+`search_tickets`, with no model anywhere.
+
+```bash
+cd client
+uv run client.py
+```
+
+The server's own log lines (stderr) show in the same terminal; its answers come back on stdout as the protocol's
+messages. The subprocess does not inherit your environment: it gets a short allow-list (`HOME`, `PATH`, …), so a
+`TEAMDESK_BACKEND` or a token in your shell never reaches it. Pass what it needs with `env=`.
+
+`ask` puts Claude in the loop, by hand. The client sends Team Desk's tool list to Claude with the question; when
+Claude answers with a `tool_use` block, the client makes that call through MCP and sends the result back as a
+`tool_result`; it stops when Claude answers without one (at most ten turns). Claude never connects to Team Desk:
+it only asks. That loop is what every host runs.
+
+```bash
+# needs your own ANTHROPIC_API_KEY in the environment (a fraction of a cent a question on claude-haiku-5-5)
+uv run client.py ask "Is anything blocking the release?"
+```
+
+The commit before the tag `client` is an exercise: `ask` sends one request and prints what Claude sends back.
+Check it out (`git checkout client~1`) to see that Claude asks for a tool and stops there.
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server.
