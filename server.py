@@ -8,7 +8,8 @@ The runbooks are files in runbooks/ (docs.py), served
 as resources at docs://runbooks/{name}.
 
 `uv run server.py` serves one client over stdio;
-`uv run server.py --http` serves Streamable HTTP.
+`uv run server.py --http` serves Streamable HTTP at
+http://127.0.0.1:8000/mcp, to this machine only.
 """
 import base64
 import hashlib
@@ -27,6 +28,8 @@ from mcp.server.mcpserver import (
 from mcp.server.mcpserver import Message, UserMessage
 from mcp.server.mcpserver.exceptions import (
     ResourceNotFoundError, ToolError)
+from mcp.server.transport_security import (
+    TransportSecuritySettings)
 from mcp.shared.exceptions import MCPError
 from mcp.types import (
     INVALID_PARAMS, Completion, EmbeddedResource,
@@ -571,13 +574,28 @@ async def triage(
     return asked
 
 
+# ── Over HTTP: this machine only ─────────────────
+
+PORT = 8000
+# Answer only requests addressed to this machine by
+# name. A web page that points its own name at
+# 127.0.0.1 (DNS rebinding) sends its own Host and
+# Origin, and is refused: 421 and 403.
+LOCAL = TransportSecuritySettings(
+    allowed_hosts=["127.0.0.1:*", "localhost:*"],
+    allowed_origins=["http://127.0.0.1:*",
+                     "http://localhost:*"])
+
+
 if __name__ == "__main__":
     if sys.argv[1:] == ["--http"]:
-        # A service on a port, for every client that
-        # can reach it
-        log.info("Team Desk is listening on port 8000")
+        # 127.0.0.1: nothing else on the network can
+        # reach the port
+        log.info("Team Desk is listening on "
+                 "http://127.0.0.1:%s/mcp", PORT)
         mcp.run(transport="streamable-http",
-                host="0.0.0.0", port=8000)
+                host="127.0.0.1", port=PORT,
+                transport_security=LOCAL)
     else:
         log.info("Team Desk is running on stdio")
         mcp.run(transport="stdio")

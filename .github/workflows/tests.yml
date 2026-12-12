@@ -34,3 +34,20 @@ jobs:
             --tool-name search_all --tool-arg text=quote \
             --tool-arg cursor=page-2 > /dev/null || code=$?
           test "$code" -eq 5
+
+      # 3. Over Streamable HTTP: the real server on a port,
+      #    the modern protocol, then a page that is not ours
+      - name: Inspector CLI over HTTP
+        run: |
+          uv run server.py --http &
+          for _ in $(seq 30); do
+            curl -s -o /dev/null 127.0.0.1:8000/mcp && break
+            sleep 1
+          done
+          $INSPECTOR http://127.0.0.1:8000/mcp --transport http \
+            --protocol-era modern --method tools/list > /dev/null
+          # another site's Origin must get 403
+          code=$(curl -s -o /dev/null -w '%{http_code}' \
+            127.0.0.1:8000/mcp --json '{}' \
+            -H 'Origin: http://evil.example')
+          test "$code" -eq 403

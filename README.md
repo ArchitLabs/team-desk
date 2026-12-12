@@ -399,6 +399,88 @@ GitHub is read without a token, 60 requests an hour per address; a triage run ma
 The commit before the tag `agent` is an exercise: the agent runs in `acceptEdits` mode with no `allowed_tools`.
 Check it out (`git checkout agent~1`) and run it to see every Team Desk call denied.
 
+## Serve it over HTTP
+
+Over stdio, each client starts its own Team Desk as a child process, and only that client can talk to it. With
+`--http`, Team Desk runs on its own as a service, and every client reaches the same process by its URL, over
+[Streamable HTTP](https://modelcontextprotocol.io/specification/2026-07-28/basic/transports/streamable-http):
+
+```bash
+uv run server.py --http    # listens on http://127.0.0.1:8000/mcp
+```
+
+The tools, resources and prompts are the same: only the last line of `server.py` changes, from
+`mcp.run(transport="stdio")` to `mcp.run(transport="streamable-http", host="127.0.0.1", port=PORT,
+transport_security=LOCAL)`. With no argument, `uv run server.py` still serves stdio.
+
+Connect to the running server by its URL. In another terminal:
+
+```bash
+claude mcp add --transport http team-desk http://127.0.0.1:8000/mcp
+claude mcp list            # team-desk, ✔ Connected
+
+cd client
+TEAMDESK_URL=http://127.0.0.1:8000/mcp uv run client.py
+```
+
+The Python SDK's `Client` takes a URL string and speaks Streamable HTTP to it, or the stdio parameters and starts
+the server itself: `client.py` passes whichever it has. Or open it in the Inspector:
+`npx @modelcontextprotocol/inspector --server-url http://127.0.0.1:8000/mcp --transport http`. The Inspector
+connects on the older protocol by default; set the server's **Protocol Era** to modern to see the current one.
+
+**What a request looks like.** Every message is its own HTTP `POST` to `/mcp`. On the current protocol
+(2026-07-28) each POST carries headers that copy what is in its body, so a proxy or gateway can route it without
+reading the JSON: `MCP-Protocol-Version: 2026-07-28`, `Mcp-Method` (such as `tools/call`) and, for a call or a
+read, `Mcp-Name` (the tool's name, such as `list_tickets`). A header that does not match the body is refused with
+`400` and error `-32020`. There is no handshake and no session: no `Mcp-Session-Id`, so any copy of the server can
+answer any request.
+
+A client on an older protocol (2025-11-25 or earlier) still connects to the same URL: the SDK sees its version and
+gives it the `initialize` handshake and an `Mcp-Session-Id`. That session lives in one process's memory, so behind
+more than one worker those clients need sticky routing, or `stateless_http=True` on the app. That option changes
+only the older protocol's connections, and it costs them the server's questions: `create_ticket` could no longer
+ask such a client for a priority.
+
+**This machine only.** A server on a port can be called by anything that reaches the port, not only the client
+that started it. So Team Desk:
+
+- listens on `127.0.0.1`, never `0.0.0.0` (every network interface), so nothing else on your network reaches it;
+- checks every request's `Host` and `Origin` headers (`transport_security=LOCAL`). A web page in your browser can
+  point a name of its own at `127.0.0.1` (DNS rebinding) and send requests to your local server; its requests carry
+  its own name, so they are refused with `421` (Host) or `403` (Origin). Clients that are not browsers, such as
+  curl or the Python client, send no `Origin` and are not affected.
+
+With `host="0.0.0.0"` and no `transport_security`, the SDK checks neither header: try it, and a request whose
+`Origin` is someone else's site gets `200 OK`.
+
+What `127.0.0.1` does not do is tell Team Desk who is calling. Every program on this machine can call it, and with
+a `GITHUB_TOKEN` in its environment, each call writes to GitHub as you. There is no sign-in yet, so keep the token
+out of an HTTP Team Desk, or keep the writes a dry run.
+
+**Inside a bigger app.** `mcp.streamable_http_app()` returns the same server as an ASGI app, for an app you already
+run. `asgi.py` mounts it under a prefix, beside the app's own page:
+
+```bash
+uv run uvicorn asgi:app    # Team Desk at http://127.0.0.1:8000/team-desk/mcp
+```
+
+The mount is the prefix: the SDK has no `mount_path` option any more. A mounted app's own startup never runs, so
+the app on top starts Team Desk's session manager in its `lifespan`.
+
+`uv run pytest` checks the HTTP rules in memory (`tests/test_http.py`): no Origin or a local one is answered, another
+site's Origin gets `403`, a rebound Host `421`, there is no session, and a header that does not match its body is
+refused. GitHub Actions also starts the real server with `--http` and checks it with the Inspector's CLI.
+
+The commit before the tag `http` is an exercise: Team Desk serves HTTP on `0.0.0.0`. Check it out
+(`git checkout http~1`), run `uv run server.py --http`, and send it a request with someone else's `Origin`:
+
+```bash
+curl -si 127.0.0.1:8000/mcp -H 'Origin: http://evil.example' \
+  -H 'Accept: application/json, text/event-stream' \
+  -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' \
+  --json '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server.
