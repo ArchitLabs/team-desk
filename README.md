@@ -454,8 +454,8 @@ With `host="0.0.0.0"` and no `transport_security`, the SDK checks neither header
 `Origin` is someone else's site gets `200 OK`.
 
 What `127.0.0.1` does not do is tell Team Desk who is calling. Every program on this machine can call it, and with
-a `GITHUB_TOKEN` in its environment, each call writes to GitHub as you. There is no sign-in yet, so keep the token
-out of an HTTP Team Desk, or keep the writes a dry run.
+a `GITHUB_TOKEN` in its environment, each call writes to GitHub as you. Until sign-in is on ([Sign-in through
+Keycloak](#sign-in-through-keycloak)), keep the token out of an HTTP Team Desk, or keep the writes a dry run.
 
 **Inside a bigger app.** `mcp.streamable_http_app()` returns the same server as an ASGI app, for an app you already
 run. `asgi.py` mounts it under a prefix, beside the app's own page:
@@ -562,6 +562,126 @@ can do when it introduces itself. Add it to Claude Code (`claude mcp add --trans
 http://127.0.0.1:8001/mcp`) and run `claude mcp list`: Claude Code 2.1.332 offers roots and elicitation, and not sampling.
 
 Nothing here reads GitHub or calls a model. It needs uv and no API key.
+
+## Sign-in through Keycloak
+
+Over HTTP, anything that reaches the port can call Team Desk. With `TEAMDESK_ISSUER` set, it refuses every request
+that does not carry an access token from your [Keycloak](https://www.keycloak.org/) realm, made out to Team Desk.
+Over stdio nothing changes: a pipe has no `Authorization` header, so authorization is for the HTTP transport only
+(and it is optional there).
+
+Team Desk never signs anyone in and never sees a password. The three parties are the
+[MCP authorization spec's](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization):
+
+- **Keycloak** is the authorization server: it signs the user in and issues the tokens.
+- **Team Desk** is the resource server: on every request it checks the token (`auth.py`).
+- **The client** (Claude Code, or your own) finds Keycloak through Team Desk, signs the user in there, and sends the
+  token back as `Authorization: Bearer <token>`.
+
+**Start Keycloak** beside Team Desk, in a container, with the realm in `keycloak/` (Keycloak 26.8.2; Client ID
+Metadata Documents and resource indicators are still experimental features there, so both are switched on):
+
+```bash
+docker run --name keycloak -p 127.0.0.1:8180:8080 \
+  -e KC_BOOTSTRAP_ADMIN_USERNAME=admin -e KC_BOOTSTRAP_ADMIN_PASSWORD=<choose one> \
+  -v "$PWD/keycloak:/opt/keycloak/data/import:ro" \
+  quay.io/keycloak/keycloak:26.8.2 start-dev --features=cimd,resource-indicators --import-realm
+```
+
+`keycloak/team-desk-realm.json` makes the realm `team-desk`:
+
+- the scope `mcp:tools`, the one scope Team Desk asks for (keep the list short: clients request all of it);
+- a client policy for clients that introduce themselves with a
+  [Client ID Metadata Document](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/client-registration):
+  a `client_id` that is an `https` URL on a trusted domain. Claude Code's is
+  `https://claude.ai/oauth/claude-code-client-metadata`, so `claude.ai` is trusted, and so are `localhost` and
+  `127.0.0.1`, where Claude Code's sign-in comes back to (its callback, on a port that changes from one sign-in to the
+  next). Keycloak fetches the document when the client first asks and makes a client from it: nobody registers Claude
+  Code by hand, and nothing is registered again on every connection, as Dynamic Client Registration (deprecated in
+  2026-07-28) would;
+- the same profile's resource indicator allow list: Team Desk's URL. The client asks for a token for that URL (the
+  `resource` parameter), and Keycloak writes it in the token's audience, `aud`;
+- `wiki-cli`, a client of another service, the team's wiki, whose tokens Keycloak makes out to the wiki. It is there
+  so you can see Team Desk refuse a token that is not for it.
+
+`keycloak/team-desk-users-0.json` adds a test user, `teammate`, with a password for this local realm only.
+
+**Start Team Desk** and tell it where Keycloak is:
+
+```bash
+TEAMDESK_ISSUER=http://127.0.0.1:8180/realms/team-desk uv run server.py --http
+```
+
+`TEAMDESK_URL` is Team Desk's own URL, the one clients connect to (default `http://127.0.0.1:8000/mcp`). It must be
+exactly that: connect by `http://localhost:8000/mcp` and Claude Code refuses, because the metadata names another
+resource. With `TEAMDESK_ISSUER` set, `server.py` gives the SDK a token verifier (`auth.py`) and its `AuthSettings`:
+
+```python
+AuthSettings(
+    issuer_url=ISSUER,         # who signs people in
+    resource_server_url=URL,   # Team Desk itself
+    required_scopes=["mcp:tools"],
+    validate_token_resource=True,
+)
+```
+
+and the SDK does the protocol's part:
+
+- a request with no token gets `401` and a `WWW-Authenticate` header whose `resource_metadata` points at Team Desk's
+  [protected resource metadata](https://www.rfc-editor.org/rfc/rfc9728)
+  (`/.well-known/oauth-protected-resource/mcp`), which names the realm in `authorization_servers`;
+- a token is accepted only if `auth.py` says it is good: signed with a key the realm publishes (found through the
+  realm's own metadata, at `/.well-known/oauth-authorization-server/realms/team-desk`: the well-known name goes before
+  the path), from that issuer, and not expired;
+- a token without `mcp:tools` gets `403` with `error="insufficient_scope"`, which tells a client to ask for more;
+- and, with `validate_token_resource=True`, a token is accepted only if its audience is Team Desk's URL. `auth.py`
+  reports the audience; the SDK compares it with `resource_server_url`. Leave the setting out and the SDK warns
+  (`MCPDeprecationWarning`) and checks no audience, until version 3.0 makes it the default: a token Keycloak made for
+  the wiki, with the right scope, gets every tool.
+
+Team Desk never sends the user's token anywhere. It calls GitHub with its own `GITHUB_TOKEN`, if it has one: passing
+a client's token on to another service (token passthrough) is forbidden by the spec.
+
+**Sign in from Claude Code:**
+
+```bash
+claude mcp add --transport http team-desk http://127.0.0.1:8000/mcp
+claude mcp list              # team-desk ... ! Needs authentication
+claude mcp login team-desk   # a browser opens on Keycloak's sign-in page
+claude mcp list              # team-desk ... ✔ Connected
+```
+
+Or run `/mcp` in a session and sign in from the server's menu. Claude Code follows the pointer, reads both metadata
+documents, checks that Keycloak supports S256 and identity documents, then sends the browser to Keycloak with its
+identity document's URL as its `client_id`, a PKCE challenge and `resource=http://127.0.0.1:8000/mcp`. After you sign
+in and allow it, Keycloak sends the browser back to Claude Code's callback on this machine with a code, and Claude
+Code trades the code, with its PKCE secret, for the token. It keeps the token in your system's keychain and refreshes
+it.
+
+The claude.ai apps (web, Desktop, mobile) come back to `https://claude.ai/api/mcp/auth_callback` instead, and reach
+Team Desk only at a public address.
+
+**See a token refused.** Ask Keycloak for a wiki token as `teammate` (the password is in
+`keycloak/team-desk-users-0.json`), then send it to Team Desk:
+
+```bash
+curl -s http://127.0.0.1:8180/realms/team-desk/protocol/openid-connect/token \
+  -d grant_type=password -d client_id=wiki-cli -d scope=mcp:tools -d username=teammate \
+  --data-urlencode password=<the password> | jq -r .access_token > .wiki-token
+curl -si http://127.0.0.1:8000/mcp -H "Authorization: Bearer $(cat .wiki-token)" \
+  -H 'Accept: application/json, text/event-stream' -H 'MCP-Protocol-Version: 2026-07-28' -H 'Mcp-Method: tools/list' \
+  --json '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
+```
+
+`401`, and Team Desk's log says why: the token's resource is the wiki's URL, not Team Desk's. Its signature, issuer,
+expiry and scope were all good.
+
+`uv run pytest` checks all of this in memory (`tests/test_auth.py`), with tokens it signs itself: no token, `401` and
+the pointer; the metadata; a token for Team Desk, `200`; a token for the wiki, from another realm, expired, or signed
+with another key, `401`; a token without the scope, `403`.
+
+The commit before the tag `oauth` is an exercise: the same code without `validate_token_resource=True`. Start it,
+read its warning, and send it the wiki's token.
 
 ## Versions
 

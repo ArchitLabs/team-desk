@@ -89,6 +89,8 @@ if ISSUER:
             issuer_url=ISSUER,         # who signs people in
             resource_server_url=URL,   # Team Desk itself
             required_scopes=["mcp:tools"],
+            # refuse a token made for another service
+            validate_token_resource=True,
         ))
 
 mcp = MCPServer(

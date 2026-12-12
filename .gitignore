@@ -4,3 +4,4 @@ __pycache__/
 .env
 outbox.json
 two-copies/*.log
+.wiki-token
