@@ -350,6 +350,55 @@ uv run client.py ask "Is anything blocking the release?"
 The commit before the tag `client` is an exercise: `ask` sends one request and prints what Claude sends back.
 Check it out (`git checkout client~1`) to see that Claude asks for a tool and stops there.
 
+## An agent that uses Team Desk: agent/
+
+`client/client.py` runs the tool loop by hand. `agent/triage.py` hands that loop to the
+[Claude Agent SDK](https://code.claude.com/docs/en/agent-sdk/overview): the SDK starts Claude Code, Claude Code
+starts Team Desk from the agent's options, and every tool call Claude asks for is made for you, until Claude answers.
+The script only declares what the agent may use and prints what happens, tool by tool.
+
+```bash
+cd agent
+uv run triage.py status   # Team Desk's status, with no model call
+uv run triage.py          # triage the release-blockers (needs ANTHROPIC_API_KEY)
+```
+
+What the options say (`OPTIONS` in `triage.py`):
+
+- **`mcp_servers`** declares Team Desk as a stdio server: a command and its arguments. Its tools reach Claude as
+  `mcp__team-desk__<tool>`. Claude Code starts the server with the script's own environment, and `env` adds to
+  it: here, `TEAMDESK_BACKEND`, and it is where a server's credentials go. Unlike `client/`, a variable in your
+  shell does reach this server.
+- **`allowed_tools`** approves Team Desk's four read tools by name. It does not hide the others: Claude still sees
+  `create_ticket` and `add_comment`, and when it asks for one, nothing approves the call, so it is denied. The
+  task asks for a comment on each ticket on purpose: the denials are printed at the end. The wildcard
+  `mcp__team-desk__*` would approve the writes too.
+- **`tools=[]`** removes Claude Code's built-in tools (shell, files), so Team Desk's tools are the only ones.
+- **`strict_mcp_config=True`** and **`setting_sources=[]`** keep the agent to what this file says: no `.mcp.json`,
+  no settings files and no allow rules from the machine it runs on. To take Team Desk from a project's `.mcp.json`
+  instead, drop `mcp_servers` and `strict_mcp_config` and set `setting_sources=["project"]`.
+- **`env`** sets two variables for Claude Code: `ENABLE_TOOL_SEARCH=false` loads Team Desk's seven tools up
+  front, and `ENABLE_CLAUDEAI_MCP_SERVERS=false` keeps out the claude.ai connectors of a login on the machine.
+- **`model`, `max_turns` and `max_budget_usd`** keep a run small: Claude Haiku 5.5, at most 30 turns and five cents.
+  One recorded run took 14 turns and cost $0.0020 on Claude Haiku; the last line prints what it cost.
+
+Permission modes do not approve MCP tools: `permission_mode="acceptEdits"` approves file edits only. Approve MCP tools
+with `allowed_tools`.
+
+**Reading the status.** The SDK's first message (`system`, subtype `init`) lists each server with a status:
+`connected`, `pending` (still connecting, or served from a cache), `failed`, `needs-auth` or `disabled`. A server that
+fails does not stop the run: the agent goes on without its tools, so check the status before trusting the answer.
+`uv run triage.py status` asks for the status alone and shows Team Desk's tools.
+`TEAMDESK_BACKEND=jira uv run triage.py status` without the Jira settings shows a server that failed to start.
+
+A remote server is declared with `"type": "http"` (or `"sse"`) and a `"url"`; the SDK runs no sign-in flow, so pass
+a token in `"headers"`. A server written in your own Python code runs in-process (`create_sdk_mcp_server`).
+
+GitHub is read without a token, 60 requests an hour per address; a triage run makes about seven.
+
+The commit before the tag `agent` is an exercise: the agent runs in `acceptEdits` mode with no `allowed_tools`.
+Check it out (`git checkout agent~1`) and run it to see every Team Desk call denied.
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server.

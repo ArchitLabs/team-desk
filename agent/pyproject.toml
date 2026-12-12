@@ -1,0 +1,9 @@
+[project]
+name = "team-desk-agent"
+version = "0.1.0"
+description = "A triage agent on the Claude Agent SDK that uses Team Desk"
+requires-python = ">=3.13"
+dependencies = [
+    "claude-agent-sdk>=0.2.193",
+    "anyio",
+]
