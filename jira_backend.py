@@ -16,6 +16,34 @@ from tickets import State, TicketDetail, TicketText
 FIELDS = "summary,status,labels,description"
 
 
+def text_of(node: dict | None) -> str:
+    """Jira keeps rich text as a document (Atlassian
+    Document Format): a tree of nodes. Its plain text:
+    each paragraph, heading or list item on its line."""
+    if not node:
+        return ""
+    kind = node.get("type")
+    if kind == "text":
+        return node["text"]
+    if kind == "hardBreak":
+        return "\n"
+    inner = "".join(text_of(n)
+                    for n in node.get("content", []))
+    if kind == "listItem":
+        return "- " + inner.strip() + "\n"
+    if kind in ("paragraph", "heading", "codeBlock"):
+        return inner + "\n"
+    return inner
+
+
+def doc_of(text: str) -> dict:
+    """Plain text as a document: one paragraph a line."""
+    return {"type": "doc", "version": 1, "content": [
+        {"type": "paragraph",
+         "content": [{"type": "text", "text": line}]}
+        for line in text.splitlines() if line.strip()]}
+
+
 class Jira:
     """The Tickets interface on a Jira project."""
 
@@ -59,7 +87,7 @@ class Jira:
             title=f["summary"],
             state="closed" if done else "open",
             labels=f["labels"],
-            description=f["description"] or "",
+            description=text_of(f["description"]).strip(),
         )
 
     async def tickets(self, state: State | str,
@@ -95,7 +123,8 @@ class Jira:
             params={"orderBy": "created"})
         return TicketDetail(
             **self.text(issue).model_dump(),
-            comments=[c["body"] for c in found["comments"]])
+            comments=[text_of(c["body"]).strip()
+                      for c in found["comments"]])
 
     async def file(self, title: str, body: str,
                    labels: list[str]) -> int:
@@ -105,7 +134,7 @@ class Jira:
                 "issuetype": {"name": "Task"},
                 "summary": title,
                 "labels": labels,
-                "description": body,
+                "description": doc_of(body),
             }})
         return int(made["key"].split("-")[1])
 
@@ -113,7 +142,7 @@ class Jira:
                       body: str) -> None:
         await self.call(
             "POST", f"/issue/{self.key(number)}/comment",
-            json={"body": body})
+            json={"body": doc_of(body)})
 
     def address(self, number: int) -> str:
         return f"{self.url}/browse/{self.key(number)}"

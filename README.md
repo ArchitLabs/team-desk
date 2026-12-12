@@ -4,9 +4,9 @@ An MCP server that gives Claude your team's tickets.
 
 Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
 
-Team Desk is one Python file, `server.py`, built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
-v2. It has five tools over the GitHub issues of the public repository `ArchitLabs/demo-service`: three that read
-and two that write.
+Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has five tools,
+three that read and two that write, over a team's tickets in one of two systems: the GitHub issues of a repository
+(by default the public `ArchitLabs/demo-service`), or the work items of a Jira project.
 
 | Tool | What it does |
 |---|---|
@@ -103,6 +103,35 @@ the browser and never passes through the client.
 
 The commit before the tag `elicitation` is an exercise: `priority` is a required argument, so the model picks one.
 
+## Two backends: GitHub or Jira
+
+The tools in `server.py` never call GitHub or Jira themselves. They speak to one small interface, `Tickets`
+(`tickets.py`): list the tickets, read one, file one, comment on one, and say where one lives. Each system
+implements it in its own file and turns its own data into Team Desk's shapes (`Ticket`, `TicketText`,
+`TicketDetail`):
+
+| | GitHub (`github_backend.py`) | Jira (`jira_backend.py`) |
+|---|---|---|
+| A ticket's number | the issue's number | the number in its key: `TD-2` is 2 |
+| Title | `title` | `fields.summary` |
+| Open or closed | `state` | `fields.status.statusCategory`: closed when it is Done |
+| Description, comments | Markdown text | documents (Atlassian Document Format), turned into plain text |
+| Listing | `GET /issues` | JQL search: `GET /rest/api/3/search/jql` |
+
+`Tickets` is a `typing.Protocol`: any class with those methods is one, without inheriting from it.
+
+Choose the system with `TEAMDESK_BACKEND` when the server starts: `github` (the default) or `jira`. Anything else
+stops the server with a message. Claude sees the same five tools, with the same schemas and the same server
+instructions, either way, so the same question gets the same kind of answer from either system.
+
+Jira needs `JIRA_URL` (`https://<your-site>.atlassian.net`), `JIRA_EMAIL` and `JIRA_API_TOKEN` (an
+[Atlassian API token](https://id.atlassian.com/manage-profile/security/api-tokens), sent as basic auth), and
+optionally `JIRA_PROJECT` (the project's key, `TD` by default). Without them the server stops and names what is
+missing. The same token that reads can write, so Jira's writes are a dry run until you also set `JIRA_WRITES=yes`.
+
+The commit before the tag `two-backends` is an exercise: the Jira backend reads a description as if it were text,
+like GitHub's. Jira sends a document, so every read on Jira fails, and the reason is only in the server's log.
+
 ## Run it
 
 You need [uv](https://docs.astral.sh/uv/).
@@ -121,6 +150,28 @@ claude mcp add --transport stdio team-desk -- uv run --directory "$PWD" server.p
 
 Then ask Claude about the tickets, or check the connection with `/mcp`. To let the write tools reach GitHub, give the
 server a token: `claude mcp add --transport stdio --env GITHUB_TOKEN=<token> team-desk -- uv run --directory "$PWD" server.py`.
+
+For Jira, put its settings in the server's environment, for example in a project's `.mcp.json`, where Claude Code
+expands `${VAR}` from your own environment when it starts the server:
+
+```json
+{
+  "mcpServers": {
+    "team-desk": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/team-desk", "server.py"],
+      "env": {
+        "TEAMDESK_BACKEND": "${TEAMDESK_BACKEND:-github}",
+        "JIRA_URL": "${JIRA_URL:-}",
+        "JIRA_EMAIL": "${JIRA_EMAIL:-}",
+        "JIRA_API_TOKEN": "${JIRA_API_TOKEN:-}"
+      }
+    }
+  }
+}
+```
+
+Then `TEAMDESK_BACKEND=jira claude` asks Jira, and plain `claude` asks GitHub. Keep tokens out of files you commit.
 
 The server logs to stderr. Never print to stdout in a stdio server: stdout carries the protocol's messages.
 
