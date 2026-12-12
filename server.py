@@ -1,15 +1,17 @@
 """Team Desk: an MCP server for your team's tickets.
 
-The tickets are the GitHub issues of one repository.
+The tickets live in GitHub or in Jira. The tools speak
+only to the Tickets interface (tickets.py), and
+TEAMDESK_BACKEND chooses the system when it starts.
 """
 import hashlib
 import json
 import logging
 import os
+import sys
 from pathlib import Path
 from typing import Annotated, Literal
 
-import httpx2
 from mcp.server import MCPServer
 from mcp.server.mcpserver import (
     AcceptedElicitation, Elicit, ElicitationResult, Resolve)
@@ -17,65 +19,53 @@ from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
 
-REPO = "ArchitLabs/demo-service"
-API = f"https://api.github.com/repos/{REPO}"
-# Writes need a token. Without one, they go to the
-# outbox file instead: a dry run, nothing on GitHub.
-TOKEN = os.environ.get("GITHUB_TOKEN")
+from github_backend import GitHub
+from jira_backend import Jira
+from tickets import Ticket, TicketDetail, TicketText, Tickets
+
 OUTBOX = Path(__file__).with_name("outbox.json")
 
 # stdout carries the protocol, so log to stderr
 logging.basicConfig(level=logging.INFO)
 log = logging.getLogger("team-desk")
+# the HTTP client would log every request's address
+logging.getLogger("httpx2").setLevel(logging.WARNING)
 
-DRY_RUN = (" No GitHub token, so writes are a dry "
-           "run: they go to outbox.json, numbered from "
-           "101, and the reads show them.")
+
+def connect() -> Tickets:
+    """The ticket system TEAMDESK_BACKEND names:
+    github (the default) or jira."""
+    match os.environ.get("TEAMDESK_BACKEND", "github"):
+        case "github":
+            return GitHub.from_env()
+        case "jira":
+            return Jira.from_env()
+        case other:
+            sys.exit(f"TEAMDESK_BACKEND={other!r}: "
+                     "use github or jira")
+
+
+tickets = connect()
+log.info("tickets from %s", type(tickets).__name__)
+
+DRY_RUN = (" Writes are a dry run: they go to "
+           "outbox.json, numbered from 101, and the "
+           "reads show them.")
 mcp = MCPServer(
     "Team Desk",
-    instructions="The team's tickets: GitHub issues of "
-    f"{REPO}. Find, read, file and comment on them."
-    + ("" if TOKEN else DRY_RUN),
+    instructions="The team's tickets. Find, read, file "
+    "and comment on them."
+    + ("" if tickets.writes else DRY_RUN),
 )
 
 # A hint for the client: these tools change nothing
 READ_ONLY = ToolAnnotations(read_only_hint=True)
 
 
-async def github(path: str, **params) -> list | dict:
-    """GET one path of the repository's GitHub API."""
-    async with httpx2.AsyncClient(base_url=API) as client:
-        response = await client.get(path, params=params)
-        response.raise_for_status()
-        return response.json()
-
-
-class Ticket(BaseModel):
-    """One ticket, as a list or a search shows it."""
-
-    number: int
-    title: str
-    state: Literal["open", "closed"]
-    labels: list[str] = Field(
-        description="Such as release-blocker")
-
-
-class TicketDetail(Ticket):
-    """One ticket in full."""
-
-    description: str
-    comments: list[str] = Field(
-        description="Every comment, oldest first")
-
-
-def ticket(issue: dict) -> Ticket:
-    """What a model needs from one issue: no API noise."""
-    return Ticket(
-        number=issue["number"],
-        title=issue["title"],
-        state=issue["state"],
-        labels=[lb["name"] for lb in issue["labels"]],
-    )
+def brief(t: TicketText) -> Ticket:
+    """What a list shows of one ticket."""
+    return Ticket(number=t.number, title=t.title,
+                  state=t.state, labels=t.labels)
 
 
 # ── Dry run: no token, so writes go to outbox.json ──
@@ -87,15 +77,17 @@ def outbox() -> list[dict]:
     return json.loads(OUTBOX.read_text())
 
 
-def dry_run_issues() -> list[dict]:
-    """The outbox's tickets shaped like GitHub's
-    issues, newest first, so the reads see them."""
+def dry_run_tickets() -> list[TicketDetail]:
+    """The outbox's tickets, newest first, so the
+    reads see them."""
     items = outbox()
-    return [{**i, "state": "open",
-             "labels": [{"name": n} for n in i["labels"]],
-             "comments": [c["body"] for c in items
-                          if c["kind"] == "comment"
-                          and c["number"] == i["number"]]}
+    return [TicketDetail(
+        number=i["number"], title=i["title"],
+        state="open", labels=i["labels"],
+        description=i["body"],
+        comments=[c["body"] for c in items
+                  if c["kind"] == "comment"
+                  and c["number"] == i["number"]])
             for i in reversed(items) if i["kind"] == "ticket"]
 
 
@@ -112,18 +104,15 @@ def to_outbox(item: dict) -> int:
     return item["number"]
 
 
-async def issues(state: str, **params) -> list[dict]:
-    """The repository's issues (GitHub lists pull
-    requests as issues too: they are left out), and
-    in a dry run the outbox's tickets first."""
-    found = await github("/issues", state=state,
-                         per_page=100, **params)
-    found = [i for i in found if "pull_request" not in i]
-    if TOKEN or state == "closed":
+async def every(state: str, label: str | None = None,
+                ) -> list[TicketText]:
+    """The system's tickets, and in a dry run the
+    outbox's tickets first."""
+    found = await tickets.tickets(state, label)
+    if tickets.writes or state == "closed":
         return found
-    label = params.get("labels")
-    mine = [i for i in dry_run_issues() if not label
-            or label in [lb["name"] for lb in i["labels"]]]
+    mine = [t for t in dry_run_tickets()
+            if not label or label in t.labels]
     return mine + found
 
 
@@ -141,9 +130,8 @@ async def list_tickets(
     labels; get_ticket reads one in full.
     """
     log.info("list_tickets %s %s %s", state, label, limit)
-    extra = {"labels": label} if label else {}
-    return [ticket(i) for i in
-            await issues(state, **extra)][:limit]
+    return [brief(t) for t in
+            await every(state, label)][:limit]
 
 
 @mcp.tool(title="Search tickets", annotations=READ_ONLY)
@@ -159,9 +147,9 @@ async def search_tickets(
     """
     log.info("search_tickets %r %s", text, limit)
     words = text.lower()
-    return [ticket(i) for i in await issues("all")
-            if words in i["title"].lower()
-            or words in (i["body"] or "").lower()][:limit]
+    return [brief(t) for t in await every("all")
+            if words in t.title.lower()
+            or words in t.description.lower()][:limit]
 
 
 @mcp.tool(title="Get a ticket", annotations=READ_ONLY)
@@ -172,35 +160,20 @@ async def get_ticket(number: int) -> TicketDetail:
     comment. Use it once a list or search finds it.
     """
     log.info("get_ticket %s", number)
-    if not TOKEN and number > 100:   # a dry run's ticket
-        for i in dry_run_issues():
-            if i["number"] == number:
-                return TicketDetail(
-                    **ticket(i).model_dump(),
-                    description=i["body"],
-                    comments=i["comments"])
-    try:
-        issue = await github(f"/issues/{number}")
-    except httpx2.HTTPStatusError as e:
-        if e.response.status_code != 404:
-            raise  # not the caller's mistake: a crash
+    if not tickets.writes and number > 100:  # dry run
+        for t in dry_run_tickets():
+            if t.number == number:
+                return t
+    found = await tickets.ticket(number)
+    if found is None:
         raise ToolError(
-            f"No ticket #{number} in {REPO}. To find "
-            "it by its words, use search_tickets."
-        ) from None
-    if "pull_request" in issue:
-        raise ToolError(
-            f"#{number} is a pull request, not a ticket.")
-    comments = await github(f"/issues/{number}/comments")
-    if not TOKEN:   # and a dry run's comments on it
-        comments += [c for c in outbox()
-                     if c["kind"] == "comment"
-                     and c["number"] == number]
-    return TicketDetail(
-        **ticket(issue).model_dump(),
-        description=issue["body"] or "",
-        comments=[c["body"] for c in comments],
-    )
+            f"No ticket #{number}. To find it by its "
+            "words, use search_tickets.")
+    if not tickets.writes:   # a dry run's comments too
+        found.comments += [c["body"] for c in outbox()
+                           if c["kind"] == "comment"
+                           and c["number"] == number]
+    return found
 
 
 # ── Writes ─────────────────────────────────────────
@@ -254,7 +227,8 @@ class Filed(BaseModel):
 
     number: int
     url: str = Field(
-        description="On GitHub, or outbox.json (dry run)")
+        description="Where it lives, or outbox.json "
+        "(dry run)")
     new: bool = Field(
         description="False: the same write was done "
         "before, so nothing new was made")
@@ -274,38 +248,31 @@ def key_of(*request: object) -> str:
 
 
 def marked(text: str, key: str) -> str:
-    """The key rides in the text, hidden on GitHub."""
+    """The key rides in the text (hidden on GitHub,
+    a plain last line in Jira)."""
     return f"{text}\n\n<!-- team-desk-key: {key} -->"
-
-
-async def post(path: str, body: dict) -> dict:
-    """POST to the repository's GitHub API."""
-    async with httpx2.AsyncClient(
-        base_url=API,
-        headers={"Authorization": f"Bearer {TOKEN}"},
-    ) as client:
-        response = await client.post(path, json=body)
-        response.raise_for_status()
-        return response.json()
 
 
 async def made_before(key: str, number: int = 0):
     """What an earlier call with this key made: a
     ticket, or with a number, a comment on it."""
-    if not TOKEN:
-        items = [i for i in outbox()
+    if not tickets.writes:
+        texts = [(i["number"], i["body"]) for i in outbox()
                  if i["kind"] == ("comment" if number
                                   else "ticket")]
+        url = "outbox.json"
     elif number:
-        items = await github(f"/issues/{number}/comments")
+        found = await tickets.ticket(number)
+        texts = [(number, c) for c in found.comments]
+        url = tickets.address(number)
     else:
-        items = await issues("all")
-    for item in items:
-        if key in (item["body"] or ""):
-            return Filed(
-                number=number or item["number"],
-                url=item.get("html_url", "outbox.json"),
-                new=False)
+        texts = [(t.number, t.description)
+                 for t in await tickets.tickets("all")]
+        url = None
+    for n, text in texts:
+        if key in text and (not number or n == number):
+            return Filed(number=n, new=False,
+                         url=url or tickets.address(n))
     return None
 
 
@@ -348,15 +315,15 @@ async def create_ticket(
     body = f"Priority: {chosen}\n\n{description}"
     issue = {"title": title, "labels": labels,
              "body": marked(body, key)}
-    if not TOKEN:
+    if not tickets.writes:
         number = to_outbox({"kind": "ticket",
                             "priority": chosen, **issue})
         return Filed(number=number, url="outbox.json",
                      new=True, priority=chosen,
                      labels=labels)
-    made = await post("/issues", issue)
-    return Filed(number=made["number"],
-                 url=made["html_url"], new=True,
+    number = await tickets.file(**issue)
+    return Filed(number=number,
+                 url=tickets.address(number), new=True,
                  priority=chosen, labels=labels)
 
 
@@ -379,15 +346,14 @@ async def add_comment(
         log.info("add_comment: already on #%s", number)
         return found
     body = marked(text, key)
-    if not TOKEN:
+    if not tickets.writes:
         to_outbox({"kind": "comment", "number": number,
                    "body": body})
         return Filed(number=number, url="outbox.json",
                      new=True)
-    made = await post(f"/issues/{number}/comments",
-                      {"body": body})
-    return Filed(number=number, url=made["html_url"],
-                 new=True)
+    await tickets.comment(number, body)
+    return Filed(number=number,
+                 url=tickets.address(number), new=True)
 
 if __name__ == "__main__":
     log.info("Team Desk is running on stdio")
