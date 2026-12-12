@@ -5,13 +5,16 @@ An MCP server that gives Claude your team's tickets.
 Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
 
 Team Desk is one Python file, `server.py`, built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk)
-v2. It has three read-only tools over the GitHub issues of the public repository `ArchitLabs/demo-service`:
+v2. It has five tools over the GitHub issues of the public repository `ArchitLabs/demo-service`: three that read
+and two that write.
 
 | Tool | What it does |
 |---|---|
 | `list_tickets` | Lists tickets, newest first: by state, or every ticket with one label such as `release-blocker` |
 | `search_tickets` | Finds tickets, open or closed, whose title or description contains some words, such as `VAT` |
 | `get_ticket` | Reads one ticket in full: its labels, description and every comment |
+| `create_ticket` | Files a new ticket, with a title, a description and labels |
+| `add_comment` | Adds a comment to one ticket |
 
 Each tool is a Python function: its type hints become the tool's input schema and its docstring becomes the tool's
 description.
@@ -55,6 +58,30 @@ npx @modelcontextprotocol/inspector --cli uv run server.py \
 The tag before this one, `tool-design`, returns plain dicts and lets the missing ticket crash: ask Claude Code
 "Ticket 80 is the VAT one, I think. What is it waiting on?" on both to see the difference.
 
+## Writes: honest hints, safe to repeat
+
+`create_ticket` and `add_comment` change the tracker, so they are not marked read-only. Their annotations say what
+they do: `destructive_hint=False` (they only add: nothing is deleted or overwritten) and `idempotent_hint=True`
+(calling one again with the same arguments changes nothing more). A client may use the hints, for example Claude
+Code repeats an idempotent call to an HTTP server once when the connection drops. A hint is not a permission: the
+client's approval is what lets a write run, and in Claude Code's Manual mode you are asked before every call.
+
+A call can be repeated: the answer was slow, the client gave up, and the model (or a person) tried again while the
+first call was still on its way. So each write carries an **idempotency key** made from the request itself (a hash
+of the title and description, or of the ticket and the comment) and kept in the text, hidden as an HTML comment.
+Before writing, the tool looks for that key; if an earlier call already made the ticket, it returns that ticket with
+`new: false` instead of filing a second one.
+
+The tools also check their arguments before anything is written: a title of 5 to 120 characters, labels from the
+repository's own list, a comment on a ticket that exists.
+
+**Without a token, writes are a dry run.** Writing to GitHub needs a token with access to the repository
+(`GITHUB_TOKEN`). Without one, the tools write to `outbox.json` beside `server.py` instead, numbering its tickets from
+101, and the reads show the outbox's tickets with GitHub's. Nothing reaches GitHub.
+
+The commit before the tag `write-tools` is an exercise: the same two tools with no hints, no checks and no key. Run
+it through a slow link and a ticket can be filed twice.
+
 ## Run it
 
 You need [uv](https://docs.astral.sh/uv/).
@@ -71,7 +98,8 @@ Add it to Claude Code. It runs as a local process, and Claude Code talks to it o
 claude mcp add --transport stdio team-desk -- uv run --directory "$PWD" server.py
 ```
 
-Then ask Claude about the tickets, or check the connection with `/mcp`.
+Then ask Claude about the tickets, or check the connection with `/mcp`. To let the write tools reach GitHub, give the
+server a token: `claude mcp add --transport stdio --env GITHUB_TOKEN=<token> team-desk -- uv run --directory "$PWD" server.py`.
 
 The server logs to stderr. Never print to stdout in a stdio server: stdout carries the protocol's messages.
 

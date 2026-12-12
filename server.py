@@ -2,6 +2,7 @@
 
 The tickets are the GitHub issues of one repository.
 """
+import hashlib
 import json
 import logging
 import os
@@ -202,12 +203,39 @@ async def get_ticket(number: int) -> TicketDetail:
 
 # ── Writes ─────────────────────────────────────────
 
+# A hint for the client: these tools change things,
+# only add (never delete or overwrite), and are safe
+# to call twice with the same arguments
+ADDS_ONCE = ToolAnnotations(
+    read_only_hint=False,
+    destructive_hint=False,
+    idempotent_hint=True,
+)
+Label = Literal["bug", "documentation",
+                "enhancement", "release-blocker"]
+
+
 class Filed(BaseModel):
-    """What a write made."""
+    """What a write made, or found already made."""
 
     number: int
     url: str = Field(
         description="On GitHub, or outbox.json (dry run)")
+    new: bool = Field(
+        description="False: the same write was done "
+        "before, so nothing new was made")
+
+
+def key_of(*request: object) -> str:
+    """The idempotency key: the same request always
+    gives the same key, so a repeat can be spotted."""
+    text = json.dumps(request, ensure_ascii=False)
+    return hashlib.sha256(text.encode()).hexdigest()[:12]
+
+
+def marked(text: str, key: str) -> str:
+    """The key rides in the text, hidden on GitHub."""
+    return f"{text}\n\n<!-- team-desk-key: {key} -->"
 
 
 async def post(path: str, body: dict) -> dict:
@@ -221,42 +249,86 @@ async def post(path: str, body: dict) -> dict:
         return response.json()
 
 
-@mcp.tool(title="Create a ticket")
+async def made_before(key: str, number: int = 0):
+    """What an earlier call with this key made: a
+    ticket, or with a number, a comment on it."""
+    if not TOKEN:
+        items = [i for i in outbox()
+                 if i["kind"] == ("comment" if number
+                                  else "ticket")]
+    elif number:
+        items = await github(f"/issues/{number}/comments")
+    else:
+        items = await issues("all")
+    for item in items:
+        if key in (item["body"] or ""):
+            return Filed(
+                number=number or item["number"],
+                url=item.get("html_url", "outbox.json"),
+                new=False)
+    return None
+
+
+@mcp.tool(title="Create a ticket", annotations=ADDS_ONCE)
 async def create_ticket(
-    title: str, description: str,
-    labels: list[str] = [],
+    title: Annotated[str, Field(
+        min_length=5, max_length=120)],
+    description: Annotated[str, Field(
+        min_length=1, max_length=5000)],
+    labels: list[Label] = [],
 ) -> Filed:
     """File a new ticket.
 
     Use it when the user asks to file or open one.
     Returns the new ticket's number and address.
+    Called again with the same title and description,
+    it returns that ticket: never a duplicate.
     """
     log.info("create_ticket %r", title)
+    key = key_of("ticket", title.strip().lower(),
+                 description.strip())
+    if found := await made_before(key):
+        log.info("create_ticket: already #%s", found.number)
+        return found
     issue = {"title": title, "labels": labels,
-             "body": description}
+             "body": marked(description, key)}
     if not TOKEN:
         number = to_outbox({"kind": "ticket", **issue})
-        return Filed(number=number, url="outbox.json")
+        return Filed(number=number, url="outbox.json",
+                     new=True)
     made = await post("/issues", issue)
     return Filed(number=made["number"],
-                 url=made["html_url"])
+                 url=made["html_url"], new=True)
 
 
-@mcp.tool(title="Comment on a ticket")
-async def add_comment(number: int, text: str) -> Filed:
+@mcp.tool(title="Comment on a ticket", annotations=ADDS_ONCE)
+async def add_comment(
+    number: int,
+    text: Annotated[str, Field(
+        min_length=1, max_length=5000)],
+) -> Filed:
     """Add a comment to one ticket, by its number.
 
     Use it to record news on a ticket, such as who
-    is now working on it.
+    is now working on it. The same comment twice on
+    one ticket is added once.
     """
     log.info("add_comment %s", number)
+    await get_ticket(number)   # no such ticket: a ToolError
+    key = key_of("comment", number, text.strip())
+    if found := await made_before(key, number):
+        log.info("add_comment: already on #%s", number)
+        return found
+    body = marked(text, key)
     if not TOKEN:
         to_outbox({"kind": "comment", "number": number,
-                   "body": text})
-        return Filed(number=number, url="outbox.json")
+                   "body": body})
+        return Filed(number=number, url="outbox.json",
+                     new=True)
     made = await post(f"/issues/{number}/comments",
-                      {"body": text})
-    return Filed(number=number, url=made["html_url"])
+                      {"body": body})
+    return Filed(number=number, url=made["html_url"],
+                 new=True)
 
 if __name__ == "__main__":
     log.info("Team Desk is running on stdio")
