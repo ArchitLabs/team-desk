@@ -1,0 +1,6 @@
+{"jsonrpc": "2.0", "id": 7, "method": "subscriptions/listen",
+ "params": {"_meta": {
+   "io.modelcontextprotocol/protocolVersion": "2026-07-28",
+   "io.modelcontextprotocol/clientCapabilities": {},
+   "io.modelcontextprotocol/clientInfo": {"name": "curl", "version": "1"}},
+  "notifications": {"toolsListChanged": true}}}

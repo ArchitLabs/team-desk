@@ -481,6 +481,50 @@ curl -si 127.0.0.1:8000/mcp -H 'Origin: http://evil.example' \
   --json '{"jsonrpc":"2.0","id":1,"method":"tools/list","params":{"_meta":{"io.modelcontextprotocol/protocolVersion":"2026-07-28","io.modelcontextprotocol/clientCapabilities":{}}}}'
 ```
 
+## Two copies behind one address
+
+`two-copies/` runs Team Desk twice behind one address, to show what the current protocol's missing session means
+for a server with more than one copy. Nothing in Team Desk changes: `proxy.py` starts two copies of `asgi.py`, A on
+port 8001 and B on 8002, listens on 8000, and hands each request to the next copy in turn. It logs each request
+from its headers alone (`Mcp-Method`, `Mcp-Name`, or a session id), never its body.
+
+```bash
+cd two-copies
+python3 proxy.py           # or: uv run proxy.py
+```
+
+Team Desk is then at `http://127.0.0.1:8000/team-desk/mcp`, the same address whichever copy answers.
+
+In another terminal, in `two-copies/`:
+
+```bash
+uv run -q calls.py legacy  # the older protocol: error: Session not found
+uv run -q calls.py         # the current protocol: 7 tools, both searches
+uv run -q file.py          # create_ticket asks for a priority: answer it
+```
+
+On the older protocol the `initialize` handshake makes a session, and the session lives in the memory of the copy
+that answered it. The client's next request, with that session id, reaches the other copy, which has never seen
+it: `404 Session not found`. The same client pointed straight at one copy
+(`TEAMDESK_URL=http://127.0.0.1:8002/team-desk/mcp`) works. Claude Code shows the same:
+`MCP_PROTOCOL_NEGOTIATION=legacy claude mcp list` fails, `claude mcp list` connects.
+
+On the current protocol there is no handshake and no session: every request carries its protocol version and the
+client's capabilities in `_meta`, so either copy answers it. `server/discover` is an ordinary request
+(`curl -s 127.0.0.1:8000/team-desk/mcp -H @modern.txt -H 'Mcp-Method: server/discover' --json @discover.json`),
+and change notifications have their own stream, `subscriptions/listen` (`listen.json`); a `GET` gets `405`.
+
+One thing still crosses copies. `create_ticket` asks for a priority, and on the current protocol the question comes
+back as a result (`input_required`) with a sealed `requestState`; the client calls again with the answer and that
+state. Each copy seals with its own key, made when it starts, so a retry that reaches the other copy is refused:
+`Invalid or expired requestState`, and that copy's log says `unknown key`. Both rounds at one copy
+(`TEAMDESK_URL=http://127.0.0.1:8001/team-desk/mcp uv run -q file.py`) file the ticket. Copies that must share
+these retries need the same keys (`RequestStateSecurity(keys=[...])`) and the same server name; Team Desk keeps the
+SDK's default, one key per process.
+
+`calls.py` and `file.py` read nothing from GitHub, and `file.py`'s ticket is a dry run in `outbox.json`. They need
+uv and no API key. Stop the proxy with Ctrl+C: it stops both copies.
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server.
