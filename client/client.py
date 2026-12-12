@@ -34,6 +34,12 @@ async def tour() -> None:
             print(f"#{t['number']} {t['title']}")
 
 
+def text(result) -> str:
+    """What a model reads of a result: its text."""
+    return "\n".join(b.text for b in result.content
+                     if isinstance(b, TextContent))
+
+
 MODEL = "claude-haiku-5-5"
 # its price a million tokens (platform.claude.com, 12 Dec 2026)
 IN, OUT = 0.10, 0.50
@@ -48,6 +54,9 @@ def bill(usage, so_far: float) -> float:
     return so_far
 
 
+TURNS = 10   # a question that never settles still ends
+
+
 async def ask(question: str) -> None:
     claude = Anthropic()   # reads ANTHROPIC_API_KEY
     async with Client(TEAM_DESK) as client:
@@ -56,17 +65,43 @@ async def ask(question: str) -> None:
                   "description": t.description,
                   "input_schema": t.input_schema}
                  for t in listed.tools]
-        reply = claude.messages.create(
-            model=MODEL, max_tokens=10000, tools=tools,
-            messages=[{"role": "user", "content": question}])
-        bill(reply.usage, 0.0)
-        print("stop_reason", reply.stop_reason)
+        messages = [{"role": "user", "content": question}]
+        sent = calls = 0
+        cost = 0.0
+        for _ in range(TURNS):
+            reply = claude.messages.create(
+                model=MODEL, max_tokens=10000,
+                tools=tools, messages=messages)
+            sent += 1
+            cost = bill(reply.usage, cost)
+            if reply.stop_reason != "tool_use":
+                break
+            # Claude only asks: this script runs the call
+            messages.append({"role": "assistant",
+                             "content": reply.content})
+            results = []
+            for use in reply.content:
+                if use.type != "tool_use":
+                    continue
+                print("Claude asks:", use.name,
+                      json.dumps(use.input))
+                result = await client.call_tool(
+                    use.name, use.input)
+                calls += 1
+                print("  Team Desk ran it, is_error",
+                      result.is_error)
+                results.append({
+                    "type": "tool_result",
+                    "tool_use_id": use.id,
+                    "content": text(result),
+                    "is_error": result.is_error})
+            messages.append({"role": "user",
+                             "content": results})
         for block in reply.content:
             if block.type == "text":
                 print(block.text)
-            elif block.type == "tool_use":
-                print("tool_use", block.name,
-                      json.dumps(block.input))
+        print(f"requests to Claude: {sent}, "
+              f"tool calls to Team Desk: {calls}")
 
 
 if __name__ == "__main__":
