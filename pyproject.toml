@@ -1,0 +1,18 @@
+[project]
+name = "team-desk"
+version = "0.1.0"
+requires-python = ">=3.13"
+dependencies = [
+    "mcp[cli]<3",
+]
+
+[dependency-groups]
+dev = [
+    "pytest>=9.2.0",
+]
+
+[tool.pytest.ini_options]
+pythonpath = ["."]
+testpaths = ["tests"]
+# a deprecated MCP call fails the test, instead of a warning
+filterwarnings = ["error::mcp.MCPDeprecationWarning"]

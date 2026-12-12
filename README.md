@@ -1,0 +1,331 @@
+# Team Desk
+
+[![tests](https://github.com/ArchitLabs/team-desk/actions/workflows/tests.yml/badge.svg)](https://github.com/ArchitLabs/team-desk/actions/workflows/tests.yml)
+
+An MCP server that gives Claude your team's tickets and runbooks.
+
+Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
+
+Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has seven tools:
+six over a team's tickets in one of two systems, the GitHub issues of a repository (by default the public
+`ArchitLabs/demo-service`) or the work items of a Jira project, and one that searches the team's runbooks. The
+runbooks are also resources, and a prompt triages a ticket with the runbook that fits it.
+
+| Tool | What it does |
+|---|---|
+| `list_tickets` | Lists tickets, newest first: by state, or every ticket with one label such as `release-blocker` |
+| `search_tickets` | Finds tickets, open or closed, whose title or description contains some words, such as `VAT` |
+| `search_all` | Finds tickets by their words, comments included: slow, so it reports progress, stops when cancelled, and returns a page at a time |
+| `get_ticket` | Reads one ticket in full: its labels, description and every comment |
+| `create_ticket` | Files a new ticket, with a title, a description and labels, and asks the user for its priority |
+| `add_comment` | Adds a comment to one ticket |
+| `search_docs` | Finds runbooks by their words, and returns a link to each |
+
+Each tool is a Python function: its type hints become the tool's input schema and its docstring becomes the tool's
+description.
+
+## How the tools are designed
+
+A model picks a tool by reading its name and description, so each one says what it does and when to use it, and
+each argument that needs it has a description (`Field(description=...)`). The lists return only the fields a model
+needs (number, title, state, labels) and at most `limit` tickets; `get_ticket` returns one ticket in full. Every tool
+is marked `readOnlyHint` (`ToolAnnotations(read_only_hint=True)`): it changes nothing, so a client such as Claude Code
+may run several calls at once. A hint is only a hint: a client should trust it only from a server it trusts.
+
+The commit before the tag `tool-design` is an exercise: the same server with two vague tools, `fetch` and `get`,
+that pass GitHub's raw issues straight through. Check it out (`git checkout tool-design~1`) and ask Claude Code
+"Is there a ticket about VAT? What is it waiting on?" to see what vague tools cost.
+
+## What the tools send back
+
+Every tool declares its result's type: `list_tickets` and `search_tickets` return `list[Ticket]`, and `get_ticket`
+returns `TicketDetail` (a `Ticket` plus its description and comments). Both are Pydantic models, so the SDK
+publishes each tool's `outputSchema` in `tools/list`, sends the value as `structuredContent`, and sends the same
+JSON as text in `content`, for clients that read only text. What a tool returns is checked against its schema
+before it leaves the server.
+
+When a call was wrong, the tool says so: `get_ticket` with a number GitHub does not have raises a `ToolError`, so
+the result is marked `isError: true` and carries the message, which the model reads and can act on (search by words
+instead). A pull request's number gets the same kind of error. Anything else that fails, such as GitHub being down,
+is left as a crash: the model learns only that the call failed (`Error executing tool get_ticket`), and the reason
+goes to the server's log.
+
+Try both from the command line:
+
+```bash
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/call --tool-name get_ticket --tool-arg number=8
+
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/call --tool-name get_ticket --tool-arg number=80
+```
+
+The tag before this one, `tool-design`, returns plain dicts and lets the missing ticket crash: ask Claude Code
+"Ticket 80 is the VAT one, I think. What is it waiting on?" on both to see the difference.
+
+## Writes: honest hints, safe to repeat
+
+`create_ticket` and `add_comment` change the tracker, so they are not marked read-only. Their annotations say what
+they do: `destructive_hint=False` (they only add: nothing is deleted or overwritten) and `idempotent_hint=True`
+(calling one again with the same arguments changes nothing more). A client may use the hints, for example Claude
+Code repeats an idempotent call to an HTTP server once when the connection drops. A hint is not a permission: the
+client's approval is what lets a write run, and in Claude Code's Manual mode you are asked before every call.
+
+A call can be repeated: the answer was slow, the client gave up, and the model (or a person) tried again while the
+first call was still on its way. So each write carries an **idempotency key** made from the request itself (a hash
+of the title and description, or of the ticket and the comment) and kept in the text, hidden as an HTML comment.
+Before writing, the tool looks for that key; if an earlier call already made the ticket, it returns that ticket with
+`new: false` instead of filing a second one.
+
+The tools also check their arguments before anything is written: a title of 5 to 120 characters, labels from the
+repository's own list, a comment on a ticket that exists.
+
+**Without a token, writes are a dry run.** Writing to GitHub needs a token with access to the repository
+(`GITHUB_TOKEN`). Without one, the tools write to `outbox.json` beside `server.py` instead, numbering its tickets from
+101, and the reads show the outbox's tickets with GitHub's. Nothing reaches GitHub.
+
+The commit before the tag `write-tools` is an exercise: the same two tools with no hints, no checks and no key. Run
+it through a slow link and a ticket can be filed twice.
+
+## Asking the user: elicitation
+
+`create_ticket` needs a priority, and only a person knows how urgent a ticket is. So the model cannot pass one: the
+tool asks the user. Its `priority` parameter is filled by a **resolver**, `Resolve(ask_priority)`, which returns
+`Elicit(...)`: a question with a one-field form (low, medium, high, urgent). A resolved parameter is not in the tool's
+input schema, so the model never sees it and cannot invent it.
+
+A second resolver asks only when the answer matters. A ticket labelled `release-blocker` holds the release, so the user
+confirms the label: no, and the label is dropped; Decline, or closing the form, and nothing is filed.
+
+On the current protocol (2026-07-28) the server never calls the client. It answers the `tools/call` with an
+`input_required` result that carries the questions; the client asks the user, then calls the tool again with the
+answers and the server's `requestState`, which the SDK seals so it cannot be changed on the way. On an older
+connection the SDK sends the question as a request instead. The code is the same. Claude Code shows the form in the
+terminal. A client that cannot ask, such as the Inspector's command line, gets an error, never a guess.
+
+Never ask for a secret in a form: the spec keeps passwords, tokens and payment details for URL mode, which happens in
+the browser and never passes through the client.
+
+The commit before the tag `elicitation` is an exercise: `priority` is a required argument, so the model picks one.
+
+## Two backends: GitHub or Jira
+
+The tools in `server.py` never call GitHub or Jira themselves. They speak to one small interface, `Tickets`
+(`tickets.py`): list the tickets, read one, file one, comment on one, and say where one lives. Each system
+implements it in its own file and turns its own data into Team Desk's shapes (`Ticket`, `TicketText`,
+`TicketDetail`):
+
+| | GitHub (`github_backend.py`) | Jira (`jira_backend.py`) |
+|---|---|---|
+| A ticket's number | the issue's number | the number in its key: `TD-2` is 2 |
+| Title | `title` | `fields.summary` |
+| Open or closed | `state` | `fields.status.statusCategory`: closed when it is Done |
+| Description, comments | Markdown text | documents (Atlassian Document Format), turned into plain text |
+| Listing | `GET /issues` | JQL search: `GET /rest/api/3/search/jql` |
+
+`Tickets` is a `typing.Protocol`: any class with those methods is one, without inheriting from it.
+
+Choose the system with `TEAMDESK_BACKEND` when the server starts: `github` (the default) or `jira`. Anything else
+stops the server with a message. Claude sees the same five tools, with the same schemas and the same server
+instructions, either way, so the same question gets the same kind of answer from either system.
+
+Jira needs `JIRA_URL` (`https://<your-site>.atlassian.net`), `JIRA_EMAIL` and `JIRA_API_TOKEN` (an
+[Atlassian API token](https://id.atlassian.com/manage-profile/security/api-tokens), sent as basic auth), and
+optionally `JIRA_PROJECT` (the project's key, `TD` by default). Without them the server stops and names what is
+missing. The same token that reads can write, so Jira's writes are a dry run until you also set `JIRA_WRITES=yes`.
+
+The commit before the tag `two-backends` is an exercise: the Jira backend reads a description as if it were text,
+like GitHub's. Jira sends a document, so every read on Jira fails, and the reason is only in the server's log.
+
+## Docs: runbooks as resources, a search and a prompt
+
+A team has runbooks as well as tickets: what to do before a release, how VAT is set for a new country, how the bulk
+discount works. Team Desk keeps them as Markdown files in `runbooks/` (`docs.py`) and offers them in the three ways
+MCP has, each chosen by someone else:
+
+| | What | Who decides when it is used |
+|---|---|---|
+| Resources | `docs://index` (the list) and the template `docs://runbooks/{name}` (one runbook) | the application, and through it the user |
+| A tool | `search_docs`: finds runbooks by their words and returns a **link** to each (`resource_link`), not its text | the model |
+| A prompt | `triage`: gathers one ticket and the runbook that fits it into the conversation | the user, from a menu |
+
+A resource has an address instead of a name. `docs://runbooks/{name}` is a **URI template**: one function serves every
+runbook, so adding a runbook is adding a file. A template is not in `resources/list` (it is in
+`resources/templates/list`), because the server cannot list every value of `{name}` there; instead it **completes**
+the name as you type it (`@mcp.completion()`). A name that leaves the folder, such as `../server`, is refused before
+the function runs, and a name with no file gets the error a missing resource must get (`-32602`).
+
+`search_docs` returns links so a search stays small: the model reads only the runbook it needs, by its address.
+
+`triage` is a recipe. When you run it, the server reads the ticket from the tracker, picks the runbook whose
+`Keywords:` the ticket mentions most, and returns them as messages, the runbook as an embedded resource. Your client
+puts them in the conversation as your turn, and the model starts with both already there.
+
+In Claude Code:
+
+- type `@team-desk:` to see the runbooks: `docs://index`, and the template, whose names Team Desk completes as you
+  type `docs://runbooks/`. Claude reads the one you mention;
+- type `/team-desk:` to see `/team-desk:triage (MCP)`. Pick it with Tab: it becomes `/mcp__team-desk__triage`, then
+  give the ticket's number, `/mcp__team-desk__triage 8`.
+
+Or from the command line:
+
+```bash
+npx @modelcontextprotocol/inspector --cli uv run server.py --method resources/templates/list
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method resources/read --uri docs://runbooks/vat-rates
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method prompts/get --prompt-name triage --prompt-args number=8
+```
+
+The runbooks are demo content for the demo-service tickets. Replace them with your team's.
+
+The commit before the tag `docs` is an exercise: everything but the completion handler. Claude Code's `@` menu offers
+the template, and nothing to fill it with.
+
+## A long tool: progress, cancellation and pages
+
+`search_tickets` reads one list. `search_all` also reads every ticket's comments, and that is one request a ticket,
+one ticket at a time: on a project with thousands of tickets it takes minutes. Three things keep it usable:
+
+- **Progress.** The tool takes a `Context` (the model never sees it) and calls `ctx.report_progress(read,
+  total=len(todo), message=...)` after each ticket. A client that sent a `progressToken` with the call gets a
+  `notifications/progress` for each; one that did not gets nothing, and the call is unchanged. Claude Code sends a
+  token with every call and shows the message under the call, with a percentage.
+- **Cancellation.** When the client gives up on the call (Claude Code sends `notifications/cancelled` when you stop
+  it, or when its time limit runs out), the SDK cancels the handler: the `await` it is in raises and the loop
+  stops reading. An `async` tool needs no code for that. The `finally` logs how far it got, however it ended. (A
+  plain `def` tool runs in a thread and must call `anyio.from_thread.check_cancelled()` between units of work.)
+- **Pages.** It returns at most `PAGE` matches and a `next_cursor`. The cursor is opaque to the client: here the
+  words and the last ticket read, base64-encoded. Called again with it, the search goes on from that ticket instead
+  of starting again. A cursor that is not from the same search is refused as a tool error. `PAGE` is 3 so that the
+  demo's few tickets fill two pages. This is the tool's own paging; the protocol's cursor pages the `*/list`
+  requests, which an `MCPServer` answers in one page.
+
+`TEAMDESK_DEMO_PACE` (seconds, default 0) waits that long before each ticket's read, so the demo project's seven
+tickets take as long as a big project's search would. Leave it unset for real use.
+
+```bash
+claude mcp add --transport stdio --env TEAMDESK_DEMO_PACE=5 team-desk -- uv run --directory "$PWD" server.py
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/call --tool-name search_all --tool-arg text=quote
+```
+
+The commit before the tag `long-tools` is an exercise: the same search with no progress and no pages. Check it out
+(`git checkout long-tools~1`) and ask Claude Code "Which tickets mention finance, comments included?": forty seconds
+of nothing on screen. Then add the progress yourself.
+
+The MCP Tasks extension (`io.modelcontextprotocol/tasks`) goes further: the server answers at once with a task
+handle and the client polls for the result, which survives a dropped connection. Claude Code supports it; the
+Python SDK does not implement it yet, so Team Desk keeps the call open and reports progress.
+
+## Tests: no model, no network
+
+`uv run pytest` checks every tool, resource and prompt in well under a second, with no model, no token and nothing
+sent to GitHub or Jira:
+
+- **The test stands where Claude stands.** The SDK's `Client`, given the server object itself (`Client(server.mcp)`),
+  connects in memory: no process, no port, but the call still goes through the real protocol layer, listed,
+  validated and run as it would be over stdio. It negotiates the current protocol, 2026-07-28.
+  `raise_exceptions=True` shows a failure outside a tool as it really is, instead of the generic error a remote
+  caller gets.
+- **Fakes stand where GitHub and Jira stand.** `tests/fakes.py` answers GitHub's and Jira's HTTP in memory, each in
+  its own shape (Jira's text as documents), and Team Desk's real backends run against them unchanged. Every ticket
+  test runs twice, `[github]` and `[jira]`, with the same five tickets: the same question must get the same answer
+  from either system.
+- **The test plays the user too.** `create_ticket` asks for a priority; the client's `elicitation_callback` answers
+  it, and the dry run's write goes to a file of the test's own.
+- **A deprecated call fails a test.** `filterwarnings = ["error::mcp.MCPDeprecationWarning"]` in `pyproject.toml`
+  turns the SDK's deprecation warning into an error, so a tool that calls, say, `ctx.info()` (protocol logging,
+  deprecated in 2026-07-28) returns `Error executing tool ...` and its test fails.
+
+```bash
+uv sync
+uv run pytest -v
+```
+
+GitHub Actions runs the same tests on every push (`.github/workflows/tests.yml`), then starts the real server over
+stdio with the Inspector's CLI: `tools/list --strict` fails the job on a tool schema other clients may not accept,
+and a tool error must exit `5`. The badge at the top is that workflow's last run.
+
+The commit before the tag `tests` is an exercise: the same suite, with a tidy-up of `search_all` that starts the
+second page at the cursor's ticket instead of after it. Run `uv run pytest` there: two tests fail, one on each
+system, and say which ticket came back twice.
+
+## Run it
+
+You need [uv](https://docs.astral.sh/uv/).
+
+```bash
+git clone https://github.com/ArchitLabs/team-desk.git
+cd team-desk
+uv sync
+```
+
+Add it to Claude Code. It runs as a local process, and Claude Code talks to it over stdin and stdout (stdio):
+
+```bash
+claude mcp add --transport stdio team-desk -- uv run --directory "$PWD" server.py
+```
+
+Then ask Claude about the tickets, or check the connection with `/mcp`. To let the write tools reach GitHub, give the
+server a token: `claude mcp add --transport stdio --env GITHUB_TOKEN=<token> team-desk -- uv run --directory "$PWD" server.py`.
+
+For Jira, put its settings in the server's environment, for example in a project's `.mcp.json`, where Claude Code
+expands `${VAR}` from your own environment when it starts the server:
+
+```json
+{
+  "mcpServers": {
+    "team-desk": {
+      "command": "uv",
+      "args": ["run", "--directory", "/path/to/team-desk", "server.py"],
+      "env": {
+        "TEAMDESK_BACKEND": "${TEAMDESK_BACKEND:-github}",
+        "JIRA_URL": "${JIRA_URL:-}",
+        "JIRA_EMAIL": "${JIRA_EMAIL:-}",
+        "JIRA_API_TOKEN": "${JIRA_API_TOKEN:-}"
+      }
+    }
+  }
+}
+```
+
+Then `TEAMDESK_BACKEND=jira claude` asks Jira, and plain `claude` asks GitHub. Keep tokens out of files you commit.
+
+The server logs to stderr. Never print to stdout in a stdio server: stdout carries the protocol's messages.
+
+## Check it with the MCP Inspector
+
+Before Claude sees a change, call the tools yourself. The
+[MCP Inspector](https://modelcontextprotocol.io/docs/tools/inspector) is the
+reference tool for testing MCP servers: a client with no model. It needs
+Node.js 22.23.4+, 24.22.1+ or 26.12.1+.
+
+Open it in your browser, from the project's folder:
+
+```bash
+npx @modelcontextprotocol/inspector uv run server.py
+```
+
+It prints an address with a token. Keep the token private: the Inspector
+can start programs on your machine, and the token guards that.
+
+Or check from the command line:
+
+```bash
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/list
+
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/call --tool-name list_tickets \
+  --tool-arg label=release-blocker
+```
+
+## Versions
+
+Each tag is a working state of the project, from the first two tools to a deployed, secured server.
+
+## License
+
+MIT
