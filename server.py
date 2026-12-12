@@ -15,6 +15,7 @@ import sys
 from pathlib import Path
 from typing import Annotated, Literal
 
+import anyio
 from mcp.server import MCPServer
 from mcp.server.mcpserver import (
     AcceptedElicitation, Elicit, ElicitationResult, Resolve)
@@ -162,6 +163,44 @@ async def search_tickets(
     return [brief(t) for t in await every("all")
             if words in t.title.lower()
             or words in t.description.lower()][:limit]
+
+
+# The demo's pace: seconds to wait on each ticket, so a
+# search of a few tickets is as slow as a big project's
+PACE = float(os.environ.get("TEAMDESK_DEMO_PACE", "0"))
+
+
+async def comments_of(t: TicketText) -> list[str]:
+    """A ticket's comments: one request to the system
+    (a dry run's ticket has them already)."""
+    if isinstance(t, TicketDetail):
+        return t.comments
+    return await tickets.comments(t.number)
+
+
+@mcp.tool(title="Search every ticket", annotations=READ_ONLY)
+async def search_all(
+    text: Annotated[str, Field(
+        description="Words to find, such as finance")],
+) -> list[Ticket]:
+    """Find tickets by their words, comments included.
+
+    Slower than search_tickets: it reads every
+    ticket's comments, one ticket at a time. Use it
+    when the words may be only in a comment.
+    """
+    log.info("search_all %r", text)
+    words = text.lower()
+    todo = await every("all")   # newest first
+    found = []
+    for t in todo:
+        await anyio.sleep(PACE)
+        comments = await comments_of(t)
+        log.info("search_all: read #%s", t.number)
+        if any(words in s.lower() for s in
+               [t.title, t.description, *comments]):
+            found.append(brief(t))
+    return found
 
 
 @mcp.tool(title="Get a ticket", annotations=READ_ONLY)

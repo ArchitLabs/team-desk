@@ -52,6 +52,10 @@ class Tickets(Protocol):
         """One ticket in full; None if there is none."""
         ...
 
+    async def comments(self, number: int) -> list[str]:
+        """One ticket's comments, oldest first."""
+        ...
+
     async def file(self, title: str, body: str,
                    labels: list[str]) -> int:
         """File a ticket; returns its number."""

@@ -76,10 +76,13 @@ class GitHub:
         if "pull_request" in issue:
             raise ToolError(
                 f"#{number} is a pull request, not a ticket.")
-        comments = await self.get(f"/issues/{number}/comments")
         return TicketDetail(
             **self.text(issue).model_dump(),
-            comments=[c["body"] for c in comments])
+            comments=await self.comments(number))
+
+    async def comments(self, number: int) -> list[str]:
+        found = await self.get(f"/issues/{number}/comments")
+        return [c["body"] for c in found]
 
     async def file(self, title: str, body: str,
                    labels: list[str]) -> int:

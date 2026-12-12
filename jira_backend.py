@@ -118,13 +118,16 @@ class Jira:
             return None
         if issue["key"] != self.key(number):
             return None   # moved to another project
+        return TicketDetail(
+            **self.text(issue).model_dump(),
+            comments=await self.comments(number))
+
+    async def comments(self, number: int) -> list[str]:
         found = await self.call(
             "GET", f"/issue/{self.key(number)}/comment",
             params={"orderBy": "created"})
-        return TicketDetail(
-            **self.text(issue).model_dump(),
-            comments=[text_of(c["body"]).strip()
-                      for c in found["comments"]])
+        return [text_of(c["body"]).strip()
+                for c in found["comments"]]
 
     async def file(self, title: str, body: str,
                    labels: list[str]) -> int:
