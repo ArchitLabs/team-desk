@@ -35,7 +35,9 @@ class Local:
         # the file keeps a description as its lines
         return TicketText(number=t["number"], title=t["title"],
                           state=t["state"], labels=t["labels"],
-                          description="\n".join(t["body"]))
+                          description="\n".join(t["body"]),
+                          author=t.get("author", ""),
+                          from_team=t.get("team", False))
 
     async def tickets(self, state: State | str,
                       label: str | None = None,

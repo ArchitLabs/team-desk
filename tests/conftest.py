@@ -44,7 +44,11 @@ def system(request, monkeypatch, tmp_path):
 
 
 async def the_user(context, params):
-    """The user's answer to any form: priority high."""
+    """The user's answer to any form: priority high, and
+    yes to a comment."""
+    if params.message.startswith("Post this comment"):
+        return ElicitResult(action="accept",
+                            content={"post": True})
     return ElicitResult(action="accept",
                         content={"priority": "high"})
 

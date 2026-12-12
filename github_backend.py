@@ -9,6 +9,11 @@ from mcp.server.mcpserver.exceptions import ToolError
 from tickets import State, TicketDetail, TicketText
 
 
+# author_association values for people with a role in
+# the repository; anyone else may still file an issue
+TEAM = {"OWNER", "MEMBER", "COLLABORATOR"}
+
+
 class GitHub:
     """The Tickets interface on GitHub Issues."""
 
@@ -53,6 +58,9 @@ class GitHub:
             state=issue["state"],
             labels=[lb["name"] for lb in issue["labels"]],
             description=issue["body"] or "",
+            author=(issue.get("user") or {}).get("login", ""),
+            # GitHub's own word on who belongs to the repo
+            from_team=issue.get("author_association") in TEAM,
         )
 
     async def tickets(self, state: State | str,

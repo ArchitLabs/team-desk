@@ -32,7 +32,9 @@ async def test_search_finds_a_ticket_by_its_words(client: Client):
 async def test_get_ticket_reads_its_comments(client: Client):
     result = await client.call_tool("get_ticket", {"number": 8})
     assert result.structured_content["comments"] == [
-        "Waiting on finance to confirm the rate for each country."]
+        '<untrusted source="a comment on ticket #8">\n'
+        "Waiting on finance to confirm the rate for each country."
+        "\n</untrusted>"]
 
 
 async def test_a_missing_ticket_is_an_error_the_model_reads(client: Client):
