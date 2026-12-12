@@ -97,12 +97,14 @@ if ISSUER:
             validate_token_resource=True,
         ))
 
-# ── More than one copy ───────────────────────────
+# ── More than one copy: one key, one name ────────
 # Which copy this is (the container's name, if not set)
 COPY = os.environ.get("TEAMDESK_COPY") or socket.gethostname()
 # A question a tool asks (create_ticket's priority) comes
 # back in a new request, maybe to another copy, with its
-# state sealed: every copy has the same key to open it.
+# state sealed. Every copy opens it only if they all
+# share the key, and the name below: it is the seal's
+# audience, so never put a copy's own name in it.
 STATE_KEY = os.environ.get("TEAMDESK_STATE_KEY")
 copies = {}
 if STATE_KEY:
@@ -110,7 +112,7 @@ if STATE_KEY:
         keys=[STATE_KEY]))
 
 mcp = MCPServer(
-    f"Team Desk ({COPY})",   # which copy, in every log
+    "Team Desk",
     instructions="The team's tickets and runbooks. "
     "Find, read, file and comment on tickets; find "
     "runbooks with search_docs and read them at "
