@@ -13,7 +13,7 @@ and two that write.
 | `list_tickets` | Lists tickets, newest first: by state, or every ticket with one label such as `release-blocker` |
 | `search_tickets` | Finds tickets, open or closed, whose title or description contains some words, such as `VAT` |
 | `get_ticket` | Reads one ticket in full: its labels, description and every comment |
-| `create_ticket` | Files a new ticket, with a title, a description and labels |
+| `create_ticket` | Files a new ticket, with a title, a description and labels, and asks the user for its priority |
 | `add_comment` | Adds a comment to one ticket |
 
 Each tool is a Python function: its type hints become the tool's input schema and its docstring becomes the tool's
@@ -81,6 +81,27 @@ repository's own list, a comment on a ticket that exists.
 
 The commit before the tag `write-tools` is an exercise: the same two tools with no hints, no checks and no key. Run
 it through a slow link and a ticket can be filed twice.
+
+## Asking the user: elicitation
+
+`create_ticket` needs a priority, and only a person knows how urgent a ticket is. So the model cannot pass one: the
+tool asks the user. Its `priority` parameter is filled by a **resolver**, `Resolve(ask_priority)`, which returns
+`Elicit(...)`: a question with a one-field form (low, medium, high, urgent). A resolved parameter is not in the tool's
+input schema, so the model never sees it and cannot invent it.
+
+A second resolver asks only when the answer matters. A ticket labelled `release-blocker` holds the release, so the user
+confirms the label: no, and the label is dropped; Decline, or closing the form, and nothing is filed.
+
+On the current protocol (2026-07-28) the server never calls the client. It answers the `tools/call` with an
+`input_required` result that carries the questions; the client asks the user, then calls the tool again with the
+answers and the server's `requestState`, which the SDK seals so it cannot be changed on the way. On an older
+connection the SDK sends the question as a request instead. The code is the same. Claude Code shows the form in the
+terminal. A client that cannot ask, such as the Inspector's command line, gets an error, never a guess.
+
+Never ask for a secret in a form: the spec keeps passwords, tokens and payment details for URL mode, which happens in
+the browser and never passes through the client.
+
+The commit before the tag `elicitation` is an exercise: `priority` is a required argument, so the model picks one.
 
 ## Run it
 

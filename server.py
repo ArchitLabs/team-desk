@@ -11,6 +11,8 @@ from typing import Annotated, Literal
 
 import httpx2
 from mcp.server import MCPServer
+from mcp.server.mcpserver import (
+    AcceptedElicitation, Elicit, ElicitationResult, Resolve)
 from mcp.server.mcpserver.exceptions import ToolError
 from mcp.types import ToolAnnotations
 from pydantic import BaseModel, Field
@@ -216,6 +218,37 @@ Label = Literal["bug", "documentation",
 Priority = Literal["low", "medium", "high", "urgent"]
 
 
+# ── Questions only the user can answer ─────────────
+
+class PriorityForm(BaseModel):
+    """The form: one question, four choices."""
+
+    priority: Priority = Field(
+        description="How soon should someone look at it?")
+
+
+def ask_priority(title: str) -> Elicit[PriorityForm]:
+    """Only a person knows how urgent a ticket is, so
+    the tool asks the user instead of a model guessing."""
+    return Elicit(f"Priority for \"{title}\"?", PriorityForm)
+
+
+class BlockerForm(BaseModel):
+    """The form: yes or no."""
+
+    blocks_release: bool = Field(
+        description="The release waits until it is closed")
+
+
+def confirm_blocker(labels: list[Label],
+                    ) -> BlockerForm | Elicit[BlockerForm]:
+    """Asks only when it matters: a release-blocker
+    holds the release until it is closed."""
+    if "release-blocker" not in labels:
+        return BlockerForm(blocks_release=False)  # no ask
+    return Elicit("Label it release-blocker?", BlockerForm)
+
+
 class Filed(BaseModel):
     """What a write made, or found already made."""
 
@@ -225,6 +258,12 @@ class Filed(BaseModel):
     new: bool = Field(
         description="False: the same write was done "
         "before, so nothing new was made")
+    priority: Priority | None = Field(
+        default=None,
+        description="A new ticket's: the user's choice")
+    labels: list[Label] | None = Field(
+        default=None,
+        description="A new ticket's, as filed")
 
 
 def key_of(*request: object) -> str:
@@ -276,33 +315,49 @@ async def create_ticket(
         min_length=5, max_length=120)],
     description: Annotated[str, Field(
         min_length=1, max_length=5000)],
-    priority: Priority,
+    priority: Annotated[PriorityForm, Resolve(ask_priority)],
+    blocker: Annotated[ElicitationResult[BlockerForm],
+                       Resolve(confirm_blocker)],
     labels: list[Label] = [],
 ) -> Filed:
     """File a new ticket.
 
     Use it when the user asks to file or open one.
-    Returns the new ticket's number and address.
-    Called again with the same title and description,
-    it returns that ticket: never a duplicate.
+    The user is asked for its priority. Returns the
+    new ticket's number and address. Called again with
+    the same title and description, it returns that
+    ticket: never a duplicate.
     """
-    log.info("create_ticket %r %s", title, priority)
+    match blocker:   # the user's answer, if asked
+        case AcceptedElicitation(data=form):
+            if not form.blocks_release:
+                labels = [n for n in labels
+                          if n != "release-blocker"]
+        case _:   # declined or dismissed: file nothing
+            raise ToolError(
+                "Not filed: the user declined the "
+                "release-blocker question. Ask them "
+                "before filing it again.")
+    chosen = priority.priority
+    log.info("create_ticket %r %s", title, chosen)
     key = key_of("ticket", title.strip().lower(),
                  description.strip())
     if found := await made_before(key):
         log.info("create_ticket: already #%s", found.number)
         return found
-    body = f"Priority: {priority}\n\n{description}"
+    body = f"Priority: {chosen}\n\n{description}"
     issue = {"title": title, "labels": labels,
              "body": marked(body, key)}
     if not TOKEN:
         number = to_outbox({"kind": "ticket",
-                            "priority": priority, **issue})
+                            "priority": chosen, **issue})
         return Filed(number=number, url="outbox.json",
-                     new=True)
+                     new=True, priority=chosen,
+                     labels=labels)
     made = await post("/issues", issue)
     return Filed(number=made["number"],
-                 url=made["html_url"], new=True)
+                 url=made["html_url"], new=True,
+                 priority=chosen, labels=labels)
 
 
 @mcp.tool(title="Comment on a ticket", annotations=ADDS_ONCE)
