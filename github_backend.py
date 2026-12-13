@@ -6,6 +6,7 @@ import os
 import httpx2
 from mcp.server.mcpserver.exceptions import ToolError
 
+from credentials import secret
 from tickets import State, TicketDetail, TicketText
 
 
@@ -30,7 +31,7 @@ class GitHub:
         return cls(
             os.environ.get("GITHUB_REPO",
                            "ArchitLabs/demo-service"),
-            os.environ.get("GITHUB_TOKEN"))
+            secret("GITHUB_TOKEN"))
 
     def client(self) -> httpx2.AsyncClient:
         auth = ({"Authorization": f"Bearer {self.token}"}

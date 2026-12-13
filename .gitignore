@@ -5,3 +5,6 @@ __pycache__/
 outbox.json
 two-copies/*.log
 .wiki-token
+
+# secrets for compose.yaml, one file each (never committed)
+secrets/

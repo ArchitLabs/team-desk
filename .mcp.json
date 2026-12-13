@@ -4,11 +4,11 @@
       "command": "uv",
       "args": ["run", "server.py"],
       "env": {
-        "TEAMDESK_BACKEND": "github",
-        "GITHUB_TOKEN": "fake-github-token-for-this-demo",
-        "JIRA_URL": "https://example.atlassian.net",
-        "JIRA_EMAIL": "${JIRA_EMAIL}",
-        "JIRA_API_TOKEN": "fake-jira-token-for-this-demo"
+        "TEAMDESK_BACKEND": "${TEAMDESK_BACKEND:-github}",
+        "GITHUB_TOKEN": "${GITHUB_TOKEN:-}",
+        "JIRA_URL": "${JIRA_URL:-}",
+        "JIRA_EMAIL": "${JIRA_EMAIL:-}",
+        "JIRA_API_TOKEN": "${JIRA_API_TOKEN:-}"
       }
     }
   }

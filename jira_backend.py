@@ -2,7 +2,8 @@
 project (Jira Cloud's REST API, version 3).
 
 From the environment: JIRA_URL (https://<site>.atlassian.net),
-JIRA_EMAIL and JIRA_API_TOKEN (basic auth), JIRA_PROJECT
+JIRA_EMAIL and JIRA_API_TOKEN (basic auth; the token may
+be a file, JIRA_API_TOKEN_FILE), JIRA_PROJECT
 (its key, by default TD). Jira's token reads and writes
 alike, so writes are a dry run until JIRA_WRITES=yes.
 """
@@ -10,6 +11,8 @@ import os
 import sys
 
 import httpx2
+
+from credentials import secret
 
 from tickets import State, TicketDetail, TicketText
 
@@ -56,13 +59,15 @@ class Jira:
 
     @classmethod
     def from_env(cls) -> "Jira":
-        need = ["JIRA_URL", "JIRA_EMAIL", "JIRA_API_TOKEN"]
-        missing = [n for n in need if not os.environ.get(n)]
+        found = {"JIRA_URL": os.environ.get("JIRA_URL"),
+                 "JIRA_EMAIL": os.environ.get("JIRA_EMAIL"),
+                 # or JIRA_API_TOKEN_FILE (credentials.py)
+                 "JIRA_API_TOKEN": secret("JIRA_API_TOKEN")}
+        missing = [n for n, v in found.items() if not v]
         if missing:
             sys.exit("Jira needs " + ", ".join(missing))
-        return cls(os.environ["JIRA_URL"],
-                   os.environ["JIRA_EMAIL"],
-                   os.environ["JIRA_API_TOKEN"],
+        return cls(found["JIRA_URL"], found["JIRA_EMAIL"],
+                   found["JIRA_API_TOKEN"],
                    os.environ.get("JIRA_PROJECT", "TD"),
                    os.environ.get("JIRA_WRITES") == "yes")
 

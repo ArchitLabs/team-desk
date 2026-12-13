@@ -1,0 +1,23 @@
+{
+  "mcpServers": {
+    "team-desk-env": {
+      "type": "http",
+      "url": "http://127.0.0.1:${TEAMDESK_PORT:-19029}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${TEAMDESK_SERVICE_KEY}"
+      }
+    },
+    "team-desk-npm": {
+      "type": "http",
+      "url": "http://127.0.0.1:${TEAMDESK_PORT:-19029}/mcp",
+      "headers": {
+        "Authorization": "Bearer ${NPM_TOKEN}"
+      }
+    },
+    "team-desk-keychain": {
+      "type": "http",
+      "url": "http://127.0.0.1:${TEAMDESK_PORT:-19029}/mcp",
+      "headersHelper": "./key-header.sh"
+    }
+  }
+}

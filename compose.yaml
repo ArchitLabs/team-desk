@@ -1,6 +1,7 @@
 # Team Desk on one small server: Caddy in front (HTTPS on 443), two copies of
 # Team Desk, Keycloak beside them, and Keycloak's database.
 #   cp .env.example .env    (and fill it in)
+#   mkdir -m 700 secrets    (Team Desk's own secrets, one file each: see below)
 #   docker compose up -d --build
 # The server needs: a DNS name pointing at it, and ports 80 and 443 open.
 name: team-desk
@@ -31,9 +32,13 @@ services:
       TEAMDESK_URL: https://${TEAMDESK_HOST}/mcp
       TEAMDESK_HOSTS: ${TEAMDESK_HOST}
       TEAMDESK_ISSUER: https://${TEAMDESK_HOST}/realms/team-desk
+      # Team Desk's secrets are files, given to each copy at start and read
+      # by credentials.py: never in the image, the repo or `docker inspect`
       # the same key in every copy (and the same server name, in server.py)
-      TEAMDESK_STATE_KEY: ${TEAMDESK_STATE_KEY:?set it in .env}
-      GITHUB_TOKEN: ${GITHUB_TOKEN:-}
+      TEAMDESK_STATE_KEY_FILE: /run/secrets/state_key
+      # empty file: no token, and writes are a dry run
+      GITHUB_TOKEN_FILE: /run/secrets/github_token
+    secrets: [state_key, github_token]
     # no ports: only Caddy reaches the copies (app.py trusts its headers)
     restart: unless-stopped
 
@@ -83,6 +88,17 @@ services:
       interval: 5s
       retries: 20
     restart: unless-stopped
+
+# Each secret is a file on the server, outside the image, mounted read-only at
+# /run/secrets/<name> in the services that list it. Make them on the server:
+#   openssl rand -hex 32 > secrets/state_key
+#   printf %s '<a fine-grained token, Issues only>' > secrets/github_token
+#   chmod 600 secrets/*
+secrets:
+  state_key:
+    file: ./secrets/state_key
+  github_token:
+    file: ./secrets/github_token
 
 volumes:
   caddy-data:

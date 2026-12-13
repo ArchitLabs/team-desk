@@ -17,6 +17,7 @@ behind an HTTPS proxy (compose.yaml).
 """
 import base64
 import hashlib
+import hmac
 import json
 import logging
 import os
@@ -48,6 +49,7 @@ from starlette.responses import JSONResponse
 
 import docs
 from auth import KeycloakTokens
+from credentials import report, secret
 from github_backend import GitHub
 from jira_backend import Jira
 from local_backend import Local
@@ -76,6 +78,13 @@ def connect() -> Tickets:
             sys.exit(f"TEAMDESK_BACKEND={other!r}: "
                      "use github, jira or local")
 
+
+# Which secrets this copy has, and from where: never a
+# value (credentials.py). Before connect(), which stops
+# when the chosen system lacks one.
+if sys.argv[1:] == ["--credentials"]:
+    print(report())
+    sys.exit(0)
 
 tickets = connect()
 log.info("tickets from %s", type(tickets).__name__)
@@ -109,7 +118,7 @@ COPY = os.environ.get("TEAMDESK_COPY") or socket.gethostname()
 # state sealed. Every copy opens it only if they all
 # share the key, and the name below: it is the seal's
 # audience, so never put a copy's own name in it.
-STATE_KEY = os.environ.get("TEAMDESK_STATE_KEY")
+STATE_KEY = secret("TEAMDESK_STATE_KEY")   # or _FILE
 copies = {}
 if STATE_KEY:
     copies = dict(request_state_security=RequestStateSecurity(
@@ -731,6 +740,50 @@ HOSTS = [h for h in os.environ.get(
 SECURITY = public(HOSTS) if HOSTS else LOCAL
 
 
+# ── A service key: for a caller no person signs in for ─
+# Over HTTP without Keycloak, TEAMDESK_SERVICE_KEY (or
+# its _FILE) makes every request to /mcp carry
+# `Authorization: Bearer <the key>`. People sign in
+# through Keycloak instead (TEAMDESK_ISSUER): one key is
+# one identity for everyone who holds it.
+SERVICE_KEY = secret("TEAMDESK_SERVICE_KEY")
+if SERVICE_KEY and ISSUER:
+    sys.exit("TEAMDESK_SERVICE_KEY and TEAMDESK_ISSUER: "
+             "choose one way to let callers in")
+
+
+class ServiceKey:
+    """The ASGI app, behind a check of the service key.
+    The key is compared in constant time, and never
+    logged: the log says only what was wrong."""
+
+    def __init__(self, app, key: str):
+        self.app = app
+        self.want = f"Bearer {key}".encode()
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] == "http" and scope["path"].startswith("/mcp"):
+            got = dict(scope["headers"]).get(b"authorization", b"")
+            if not hmac.compare_digest(got, self.want):
+                log.warning("refused a request to /mcp: %s",
+                            "a wrong key" if got
+                            else "no Authorization header")
+                refuse = JSONResponse(
+                    {"error": "invalid_token",
+                     "error_description": "Team Desk needs its "
+                     "service key in the Authorization header"},
+                    status_code=401,
+                    headers={"WWW-Authenticate": 'Bearer realm="team-desk"'})
+                await refuse(scope, receive, send)
+                return
+        await self.app(scope, receive, send)
+
+
+def guarded(app):
+    """The app, behind the service key when there is one."""
+    return ServiceKey(app, SERVICE_KEY) if SERVICE_KEY else app
+
+
 @mcp.custom_route("/health", methods=["GET"])
 async def health(request: Request) -> JSONResponse:
     """For the proxy and the container: is this copy up?
@@ -747,12 +800,20 @@ if __name__ == "__main__":
                  "http://127.0.0.1:%s/mcp", PORT)
         if ISSUER:
             log.info("sign-in through %s", ISSUER)
+        elif SERVICE_KEY:
+            log.info("callers need the service key")
         else:
             log.warning("no TEAMDESK_ISSUER: anyone who "
                         "reaches the port can call it")
-        mcp.run(transport="streamable-http",
-                host="127.0.0.1", port=PORT,
-                transport_security=LOCAL)
+        if SERVICE_KEY:
+            import uvicorn
+            uvicorn.run(guarded(mcp.streamable_http_app(
+                transport_security=LOCAL)),
+                host="127.0.0.1", port=PORT, log_level="warning")
+        else:
+            mcp.run(transport="streamable-http",
+                    host="127.0.0.1", port=PORT,
+                    transport_security=LOCAL)
     else:
         log.info("Team Desk is running on stdio")
         mcp.run(transport="stdio")

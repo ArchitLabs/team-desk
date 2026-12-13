@@ -268,30 +268,18 @@ Add it to Claude Code. It runs as a local process, and Claude Code talks to it o
 claude mcp add --transport stdio team-desk -- uv run --directory "$PWD" server.py
 ```
 
-Then ask Claude about the tickets, or check the connection with `/mcp`. To let the write tools reach GitHub, give the
-server a token: `claude mcp add --transport stdio --env GITHUB_TOKEN=<token> team-desk -- uv run --directory "$PWD" server.py`.
+Then ask Claude about the tickets, or check the connection with `/mcp`.
 
-For Jira, put its settings in the server's environment, for example in a project's `.mcp.json`, where Claude Code
-expands `${VAR}` from your own environment when it starts the server:
+The repository's own `.mcp.json` does the same for anyone who opens it in Claude Code, and reads every setting and
+token from your environment (`${VAR}`, or `${VAR:-default}`), so it holds no secret. To let the write tools reach
+GitHub, or to use Jira, put the tokens in your system keychain and load them into your shell first:
 
-```json
-{
-  "mcpServers": {
-    "team-desk": {
-      "command": "uv",
-      "args": ["run", "--directory", "/path/to/team-desk", "server.py"],
-      "env": {
-        "TEAMDESK_BACKEND": "${TEAMDESK_BACKEND:-github}",
-        "JIRA_URL": "${JIRA_URL:-}",
-        "JIRA_EMAIL": "${JIRA_EMAIL:-}",
-        "JIRA_API_TOKEN": "${JIRA_API_TOKEN:-}"
-      }
-    }
-  }
-}
+```bash
+source tools/load-secrets.sh && claude                          # GitHub, with your token
+TEAMDESK_BACKEND=jira JIRA_URL=https://<your-site>.atlassian.net claude   # or Jira
 ```
 
-Then `TEAMDESK_BACKEND=jira claude` asks Jira, and plain `claude` asks GitHub. Keep tokens out of files you commit.
+See [Secrets: none in the repository](#secrets-none-in-the-repository).
 
 The server logs to stderr. Never print to stdout in a stdio server: stdout carries the protocol's messages.
 
@@ -802,6 +790,50 @@ network can use an MCP tunnel instead (a research preview on the Claude Platform
 
 The commit before the tag `deployed` is an exercise: the same deployment, with each copy's name in the server's name
 (`Team Desk (a)`, `Team Desk (b)`). File a ticket through two copies and read the log.
+
+## Secrets: none in the repository
+
+Team Desk needs up to four secrets: a GitHub token (`GITHUB_TOKEN`, for writes), a Jira token (`JIRA_API_TOKEN`),
+the key copies share (`TEAMDESK_STATE_KEY`) and, over HTTP without sign-in, a service key (`TEAMDESK_SERVICE_KEY`).
+None of them is in a file this repository tracks. Where each one lives depends on who runs Team Desk:
+
+| Where | The secret lives in | How Team Desk gets it |
+|---|---|---|
+| Claude Code, on your machine | your system keychain | `source tools/load-secrets.sh` puts it in your shell; `.mcp.json` names it as `${GITHUB_TOKEN:-}`, and Claude Code expands it when it starts the server |
+| Claude Code, a remote Team Desk | Claude Code's credential store | `claude mcp login team-desk` signs you in through Keycloak; Claude Code keeps the token and refreshes it |
+| A service calling Team Desk over HTTP | your system keychain | a `headersHelper` reads it when Claude Code connects (`secrets-demo/`) |
+| The server (`compose.yaml`) | one file each in `secrets/`, on the server | mounted at `/run/secrets/<name>`; Team Desk reads `GITHUB_TOKEN_FILE` and `TEAMDESK_STATE_KEY_FILE` |
+
+`credentials.py` reads each secret from `NAME`, or from the file `NAME_FILE` names. `uv run server.py --credentials`
+says which are set and from where, never a value. A file suits a container: compose gives it to the services that list
+it, and it is not in `docker inspect` or in every process's environment, as a variable would be.
+
+**What Claude Code does with `${VAR}`.** It expands a reference in a server's `command`, `args`, `env`, `url` and
+`headers` when it connects, and shows the reference, never the value, in `claude mcp list`, `claude mcp get` and
+`/mcp`. A variable that is not set, with no `:-default`, stays as the literal `${VAR}` text, with a warning. In a remote
+server's `url` and `headers`, Claude Code reads its own and your cloud's credential variables, such as
+`ANTHROPIC_API_KEY` or `NPM_TOKEN`, as empty, so a project cannot send them to a server it names: copy one into a
+variable of your own name to pass it on purpose.
+
+**A helper runs only in a folder you trust.** A `headersHelper` is a command, so Claude Code runs a project's helper
+only after you accept the folder's trust dialog, and without the variables whose names look like credentials
+(`TOKEN`, `SECRET`, `PASSWORD`, `KEY`, `AUTH`). That is why `secrets-demo/key-header.sh` reads the keychain. Try it:
+start Team Desk with a service key (`TEAMDESK_SERVICE_KEY_FILE=<a file> TEAMDESK_BACKEND=local TEAMDESK_PORT=19029
+uv run server.py --http`), put the same key in the keychain as `team-desk-service-key`, and run `claude mcp list` in
+`secrets-demo/`.
+
+**Never in a URL.** A token in a query string (`?token=…`) ends up in server logs, proxies and browser history, and
+the MCP authorization specification forbids access tokens there. Team Desk reads its key from the `Authorization`
+header only.
+
+**Check before you push.** `uv run tools/check_secrets.py` looks in every tracked file for a credential written out in
+a `.mcp.json`, a credential in a URL's query string, and the shapes of known tokens, and prints where, never the
+value; `--history` looks in every commit. A secret that was ever committed is still in the history: revoke it and make
+a new one first, then fix the file.
+
+The commit before the tag `secrets` is an exercise: the project's `.mcp.json` with its two tokens written in (invented
+values). Run `claude mcp get team-desk` there to see them printed, and `uv run tools/check_secrets.py --history` here
+to find the commit.
 
 ## Versions
 

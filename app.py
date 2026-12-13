@@ -9,6 +9,7 @@ X-Forwarded-Proto that it came in over https. Trusting
 every address ('*') is right only because nothing but the
 proxy can reach this port: compose.yaml publishes none.
 """
-from server import SECURITY, mcp
+from server import SECURITY, guarded, mcp
 
-app = mcp.streamable_http_app(transport_security=SECURITY)
+# behind the service key, when TEAMDESK_SERVICE_KEY is set
+app = guarded(mcp.streamable_http_app(transport_security=SECURITY))
