@@ -50,7 +50,9 @@ from starlette.requests import Request
 from starlette.responses import JSONResponse
 
 import access
+import audit
 import docs
+import telemetry
 from auth import KeycloakTokens
 from credentials import report, secret
 from github_backend import GitHub
@@ -60,8 +62,14 @@ from tickets import Ticket, TicketDetail, TicketText, Tickets
 
 OUTBOX = Path(__file__).with_name("outbox.json")
 
-# stdout carries the protocol, so log to stderr
-logging.basicConfig(level=logging.INFO)
+# stdout carries the protocol, so log to stderr: never
+# print(), and never MCP's own logging (deprecated by the
+# spec). Each line names its trace: "-" outside one.
+logging.basicConfig(
+    level=logging.INFO,
+    format="%(levelname)s %(name)s trace=%(trace_id)s %(message)s")
+for handler in logging.getLogger().handlers:
+    handler.addFilter(telemetry.TraceIds())
 log = logging.getLogger("team-desk")
 # the HTTP client would log every request's address
 logging.getLogger("httpx2").setLevel(logging.WARNING)
@@ -91,6 +99,13 @@ if sys.argv[1:] == ["--credentials"]:
 
 tickets = connect()
 log.info("tickets from %s", type(tickets).__name__)
+
+# Traces: the SDK makes a span for every call already;
+# they are sent only when a tracing backend is set
+# (OTEL_EXPORTER_OTLP_ENDPOINT, telemetry.py)
+if telemetry.setup():
+    log.info("traces go to %s",
+             os.environ["OTEL_EXPORTER_OTLP_ENDPOINT"])
 
 DRY_RUN = (" Writes are a dry run: they go to "
            "outbox.json, numbered from 101, and the "
@@ -174,6 +189,8 @@ class TeamDesk(MCPServer):
     request, before the tool runs or asks anything."""
 
     async def call_tool(self, name, arguments, context=None):
+        # the app in use, for the audit record (audit.py)
+        audit.client.set(audit.client_of(context))
         access.check(name)   # role, then budget (access.py)
         return await super().call_tool(name, arguments,
                                        context)
@@ -503,6 +520,15 @@ class Filed(BaseModel):
         description="A new ticket's, as filed")
 
 
+def audited(tool: str, outcome: str, number: int,
+            title: str | None = None) -> None:
+    """A write, in the audit record: who, from the token
+    of this request (audit.py)."""
+    who = access.caller()
+    audit.record(tool, who.user, who.roles, outcome,
+                 number, title)
+
+
 def key_of(*request: object) -> str:
     """The idempotency key: the same request always
     gives the same key, so a repeat can be spotted."""
@@ -575,6 +601,8 @@ async def create_ticket(
                  description.strip())
     if found := await made_before(key):
         log.info("create_ticket: already #%s", found.number)
+        audited("create_ticket", "already filed",
+                found.number, title)
         return found
     body = f"Priority: {chosen}\n\n{description}"
     issue = {"title": title, "labels": labels,
@@ -582,10 +610,13 @@ async def create_ticket(
     if not tickets.writes:
         number = to_outbox({"kind": "ticket",
                             "priority": chosen, **issue})
+        audited("create_ticket", "filed (dry run)", number,
+                title)
         return Filed(number=number, url="outbox.json",
                      new=True, priority=chosen,
                      labels=labels)
     number = await tickets.file(**issue)
+    audited("create_ticket", "filed", number, title)
     return Filed(number=number,
                  url=tickets.address(number), new=True,
                  priority=chosen, labels=labels)
@@ -632,14 +663,17 @@ async def add_comment(
     key = key_of("comment", number, text.strip())
     if found := await made_before(key, number):
         log.info("add_comment: already on #%s", number)
+        audited("add_comment", "already commented", number)
         return found
     body = marked(text, key)
     if not tickets.writes:
         to_outbox({"kind": "comment", "number": number,
                    "body": body})
+        audited("add_comment", "commented (dry run)", number)
         return Filed(number=number, url="outbox.json",
                      new=True)
     await tickets.comment(number, body)
+    audited("add_comment", "commented", number)
     return Filed(number=number,
                  url=tickets.address(number), new=True)
 

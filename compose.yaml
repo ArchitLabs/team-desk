@@ -1,5 +1,6 @@
 # Team Desk on one small server: Caddy in front (HTTPS on 443), two copies of
-# Team Desk, Keycloak beside them, and Keycloak's database.
+# Team Desk, Keycloak beside them, Keycloak's database, and Jaeger, which keeps
+# the copies' traces.
 #   cp .env.example .env    (and fill it in)
 #   mkdir -m 700 secrets    (Team Desk's own secrets, one file each: see below)
 #   docker compose up -d --build
@@ -38,6 +39,13 @@ services:
       TEAMDESK_STATE_KEY_FILE: /run/secrets/state_key
       # empty file: no token, and writes are a dry run
       GITHUB_TOKEN_FILE: /run/secrets/github_token
+      # traces: the SDK's span for every call, and Team Desk's own, to Jaeger
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://jaeger:4318
+      OTEL_SERVICE_NAME: team-desk
+      # who did what: one line per write, in a volume both copies share
+      TEAMDESK_AUDIT_FILE: /var/lib/team-desk/audit.jsonl
+    volumes:
+      - audit:/var/lib/team-desk
     secrets: [state_key, github_token]
     # no ports: only Caddy reaches the copies (app.py trusts its headers)
     restart: unless-stopped
@@ -75,6 +83,15 @@ services:
       db: {condition: service_healthy}
     restart: unless-stopped
 
+  # Traces in memory (the newest stay; a restart empties it). OTLP on 4318,
+  # reached only by the copies; its page on 16686, on the server itself only:
+  #   ssh -L 16686:127.0.0.1:16686 <the server>, then http://127.0.0.1:16686
+  jaeger:
+    image: jaegertracing/jaeger:2.23.0
+    ports:
+      - "127.0.0.1:16686:16686"
+    restart: unless-stopped
+
   db:
     image: postgres:17
     environment:
@@ -104,3 +121,4 @@ volumes:
   caddy-data:
   caddy-config:
   db:
+  audit:

@@ -4,6 +4,10 @@ version = "0.1.0"
 requires-python = ">=3.13"
 dependencies = [
     "mcp[cli]<3",
+    # sends the spans the SDK already makes to a tracing
+    # backend, when one is set (telemetry.py)
+    "opentelemetry-exporter-otlp>=1.46.1",
+    "opentelemetry-sdk>=1.46.1",
     # checks the tokens Keycloak signs (auth.py)
     "pyjwt[crypto]>=2.10",
 ]

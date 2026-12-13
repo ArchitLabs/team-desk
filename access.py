@@ -27,6 +27,8 @@ from mcp.server.auth.middleware.auth_context import (
     get_access_token)
 from mcp.server.mcpserver.exceptions import ToolError
 
+import audit
+
 log = logging.getLogger("team-desk.access")
 
 READ, WRITE = "read", "write"
@@ -127,10 +129,16 @@ def check(tool: str) -> Caller:
     if why := refusal(tool, who):
         log.warning("%s (%s): %s refused", who.user, roles,
                     tool)
+        if TOOLS.get(tool) == WRITE:   # a refused write too
+            audit.record(tool, who.user, who.roles,
+                         "refused: no role to write")
         raise ToolError(why)
     if who is not LOCAL and (wait := budget.wait(who.user)):
         log.warning("%s: %s refused, over %s calls a minute",
                     who.user, tool, budget.per_minute)
+        if TOOLS.get(tool) == WRITE:
+            audit.record(tool, who.user, who.roles,
+                         "refused: over the budget")
         raise ToolError(
             f"Slow down: {who.user} may make "
             f"{budget.per_minute} tool calls a minute. "

@@ -7,6 +7,13 @@ that is already running instead.
 `uv run client.py ask "..."` puts Claude in the loop,
 by hand: the tools go to Claude, Claude asks for a
 call, this script makes it.
+`uv run client.py search finance` searches every
+ticket, comments included (search_all), page by page.
+
+With OTEL_EXPORTER_OTLP_ENDPOINT set, this client's own
+spans go to that tracing backend too, and the SDK puts
+the trace context in each request's _meta, so Team
+Desk's spans join the client's trace.
 """
 import json
 import os
@@ -63,6 +70,49 @@ def bill(usage, so_far: float) -> float:
 TURNS = 10   # a question that never settles still ends
 
 
+def traced():
+    """This client's spans, sent to the backend that
+    OTEL_EXPORTER_OTLP_ENDPOINT names (the service name
+    from OTEL_SERVICE_NAME); None: not set, none sent."""
+    if not os.environ.get("OTEL_EXPORTER_OTLP_ENDPOINT"):
+        return None
+    from opentelemetry import trace
+    from opentelemetry.exporter.otlp.proto.http.trace_exporter import (
+        OTLPSpanExporter)
+    from opentelemetry.sdk.resources import Resource
+    from opentelemetry.sdk.trace import TracerProvider
+    from opentelemetry.sdk.trace.export import BatchSpanProcessor
+    provider = TracerProvider(resource=Resource.create())
+    provider.add_span_processor(
+        BatchSpanProcessor(OTLPSpanExporter()))
+    trace.set_tracer_provider(provider)
+    return provider
+
+
+async def search(words: str) -> None:
+    """search_all to the last page, as one trace."""
+    from opentelemetry import trace
+    tracer = trace.get_tracer("team-desk-client")
+    with tracer.start_as_current_span(f"search {words}") as span:
+        async with Client(TEAM_DESK) as client:
+            cursor, pages = None, 0
+            while True:
+                args = {"text": words}
+                if cursor:
+                    args["cursor"] = cursor
+                result = await client.call_tool("search_all",
+                                                args)
+                pages += 1
+                found = result.structured_content
+                for t in found["tickets"]:
+                    print(f"#{t['number']} {t['title']}")
+                cursor = found.get("next_cursor")
+                if not cursor:
+                    break
+        ctx = span.get_span_context()
+        print(f"{pages} page(s); trace {ctx.trace_id:032x}")
+
+
 async def ask(question: str) -> None:
     claude = Anthropic()   # reads ANTHROPIC_API_KEY
     async with Client(TEAM_DESK) as client:
@@ -111,7 +161,12 @@ async def ask(question: str) -> None:
 
 
 if __name__ == "__main__":
+    provider = traced()
     if sys.argv[1:2] == ["ask"]:
         anyio.run(ask, " ".join(sys.argv[2:]))
+    elif sys.argv[1:2] == ["search"]:
+        anyio.run(search, " ".join(sys.argv[2:]))
     else:
         anyio.run(tour)
+    if provider:
+        provider.shutdown()   # send what is still waiting

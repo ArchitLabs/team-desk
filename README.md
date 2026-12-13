@@ -921,6 +921,80 @@ files and is asked for the priority; the viewer is refused before any form, and 
 reads nothing; `whoami` reads the token; two people, one after the other, each decided by their own token; the budget;
 every tool has a rule; and GitHub gets Team Desk's own token.
 
+## Traces and the audit record: what it did, and for whom
+
+**Every call is already a span.** The MCP SDK's OpenTelemetry middleware is on by default: every message Team Desk
+handles becomes a server span named after the method and its target, `tools/call search_all`, with
+`gen_ai.tool.name` and `gen_ai.operation.name` (`execute_tool`) on it. Team Desk wrote none of that, and with no
+exporter it costs nothing: the SDK depends only on `opentelemetry-api`, whose spans go nowhere.
+
+**Sending them somewhere.** `telemetry.py` installs the other half, `opentelemetry-sdk` and the OTLP exporter, only
+when a tracing backend is named, the standard OpenTelemetry way:
+
+```bash
+OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_SERVICE_NAME=team-desk uv run server.py --http
+```
+
+Spans leave in batches, off the request's path. On the server, `compose.yaml` runs Jaeger beside the copies; its page
+is published on the server itself only, so reach it through a tunnel: `ssh -L 16686:127.0.0.1:16686 <server>`, then
+http://127.0.0.1:16686. On this machine, run Jaeger's own binary (`jaeger`, from its releases) or its image, and open
+the same address.
+
+**Inside the tool: Team Desk's own spans.** The SDK's span stops at the tool. Every request Team Desk makes to GitHub
+or Jira gets a client span of its own inside it, `GitHub GET /issues/8/comments`, with its status code, so a trace
+shows where a call's time went. (The SDK's HTTP client is `httpx2`, which OpenTelemetry's `httpx` instrumentation does
+not see, so these are written by hand: `telemetry.outbound`.)
+
+**One trace across the wire.** A client that runs the SDK sends its trace context with each request, as
+`traceparent` (and `tracestate`, `baggage`) in the request's `_meta`, the keys the 2026-07-28 spec reserves for it
+(SEP-414). The server's span then nests under the client's. `client/client.py` does it when its own exporter is set:
+
+```bash
+cd client && OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_SERVICE_NAME=team-desk-client \
+  TEAMDESK_URL=http://127.0.0.1:8000/mcp uv run client.py search finance
+```
+
+A request that carries no trace context starts its own trace at Team Desk.
+
+**Logs go to stderr, with the trace id.** stdout carries the protocol over stdio, so Team Desk logs with `logging`,
+to stderr, never with `print()`. It does not use MCP's own logging (`notifications/message`), which the spec
+deprecates in favour of stderr or OpenTelemetry, and which the model never needed: a log is for whoever runs the
+server. Each line names its trace, so a line leads to the trace:
+
+```
+INFO team-desk.access trace=4bf92f3577b34da6a3ce929d0e0e4736 local (developer): search_all
+```
+
+**Who did what: the audit record.** The spec's tools page asks clients to log tool usage for audit purposes, and
+servers to implement access controls and rate limits. Team Desk keeps its own record of every write as well, because
+only Team Desk knows who asked: it files on GitHub with its own key, so GitHub names Team Desk's account as the author
+of every ticket. `audit.py` appends one JSON line per write, done or refused, to `TEAMDESK_AUDIT_FILE` (`audit.jsonl`
+by default; a volume on the server) and logs the same line:
+
+```json
+{"at": "…", "user": "demo-developer", "roles": ["developer"], "client": "claude-code 2.1.332",
+ "tool": "create_ticket", "ticket": 101, "title": "VAT export times out on large invoices",
+ "outcome": "filed (dry run)", "trace_id": "4bf92f3577b34da6a3ce929d0e0e4736"}
+```
+
+The user and roles come from the request's token, the same ones the role check reads; the client is the app's name as
+it gives it in the request's `clientInfo` (its word, not proof). No token, no description, no comment. A span names
+no one: who asked is in the record, which keeps the trace id, so the two meet when you need both. Who filed 101?
+
+```bash
+uv run audit.py 101
+#101 filed (dry run) by demo-developer (developer) with claude-code 2.1.332, at …, trace 4bf92f35…
+```
+
+On the server: `docker compose exec teamdesk python audit.py 101`.
+
+**Tested** in `tests/test_observability.py`, with the spans kept in memory: every tool call is a span with the GenAI
+attributes; each request to GitHub or Jira is a span inside it; the client and the server share one trace over HTTP;
+a span names no one; a log line names its trace; nothing is sent without an endpoint; Jaeger beside the copies, its
+page not public; and over HTTP with signed tokens, a write is recorded with who asked, a refused write too, reads are
+not, the record leads to the trace, holds no token and no text, names the client as it names itself, and
+`audit.py 101` answers who filed it.
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server.

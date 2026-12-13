@@ -13,6 +13,7 @@ import pytest  # noqa: E402
 from mcp import Client  # noqa: E402
 from mcp.types import ElicitResult  # noqa: E402
 
+import audit  # noqa: E402
 import fakes  # noqa: E402
 import server  # noqa: E402
 from github_backend import GitHub  # noqa: E402
@@ -24,6 +25,13 @@ FAKE_JIRA = "https://fake-jira.invalid"
 @pytest.fixture
 def anyio_backend():
     return "asyncio"
+
+
+@pytest.fixture(autouse=True)
+def audit_file(monkeypatch, tmp_path):
+    """Every test's audit record is a file of its own."""
+    monkeypatch.setattr(audit, "FILE", tmp_path / "audit.jsonl")
+    return audit.FILE
 
 
 @pytest.fixture(params=["github", "jira"])

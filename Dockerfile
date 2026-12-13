@@ -22,7 +22,9 @@ RUN --mount=type=cache,target=/root/.cache/uv \
     uv sync --locked
 
 # Not root: a user of its own, who may write the outbox
-RUN useradd --create-home desk && chown desk /app
+# and the audit record (compose.yaml mounts a volume there)
+RUN useradd --create-home desk && chown desk /app \
+    && mkdir -p /var/lib/team-desk && chown desk /var/lib/team-desk
 USER desk
 ENV PATH="/app/.venv/bin:$PATH"
 

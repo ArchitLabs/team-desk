@@ -8,6 +8,7 @@ __pycache__/
 .env
 .wiki-token
 outbox.json
+audit.jsonl
 two-copies/*.log
 # and the secrets compose.yaml mounts: never in the image
 secrets/

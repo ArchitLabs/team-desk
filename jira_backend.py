@@ -12,6 +12,7 @@ import sys
 
 import httpx2
 
+import telemetry
 from credentials import secret
 
 from tickets import State, TicketDetail, TicketText
@@ -72,11 +73,17 @@ class Jira:
                    os.environ.get("JIRA_WRITES") == "yes")
 
     async def call(self, method: str, path: str, **kw):
-        async with httpx2.AsyncClient(
-            base_url=f"{self.url}/rest/api/3",
-            auth=self.auth,
-        ) as client:
-            response = await client.request(method, path, **kw)
+        host = self.url.split("://")[-1].split("/")[0]
+        with telemetry.outbound("Jira", host, method,
+                                path) as span:
+            async with httpx2.AsyncClient(
+                base_url=f"{self.url}/rest/api/3",
+                auth=self.auth,
+            ) as client:
+                response = await client.request(method, path,
+                                                **kw)
+            span.set_attribute("http.response.status_code",
+                               response.status_code)
             response.raise_for_status()
             return response.json()
 

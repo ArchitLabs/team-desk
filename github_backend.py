@@ -6,6 +6,7 @@ import os
 import httpx2
 from mcp.server.mcpserver.exceptions import ToolError
 
+import telemetry
 from credentials import secret
 from tickets import State, TicketDetail, TicketText
 
@@ -40,14 +41,23 @@ class GitHub:
                                   headers=auth)
 
     async def get(self, path: str, **params):
-        async with self.client() as client:
-            response = await client.get(path, params=params)
+        # one span per request: it shows in the trace
+        with telemetry.outbound("GitHub", "api.github.com",
+                                "GET", path) as span:
+            async with self.client() as client:
+                response = await client.get(path, params=params)
+            span.set_attribute("http.response.status_code",
+                               response.status_code)
             response.raise_for_status()
             return response.json()
 
     async def post(self, path: str, body: dict) -> dict:
-        async with self.client() as client:
-            response = await client.post(path, json=body)
+        with telemetry.outbound("GitHub", "api.github.com",
+                                "POST", path) as span:
+            async with self.client() as client:
+                response = await client.post(path, json=body)
+            span.set_attribute("http.response.status_code",
+                               response.status_code)
             response.raise_for_status()
             return response.json()
 
