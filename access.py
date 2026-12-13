@@ -69,12 +69,12 @@ LOCAL = Caller("local", frozenset({"developer"}))
 
 def caller() -> Caller:
     """The caller of THIS request, from its token."""
-    token = get_access_token()
-    if token is None:
+    access_token = get_access_token()
+    if access_token is None:
         return LOCAL
-    claims = token.claims or {}
+    claims = access_token.claims or {}
     user = (claims.get("preferred_username")
-            or token.subject or token.client_id)
+            or access_token.subject or access_token.client_id)
     return Caller(user, frozenset(claims.get("roles", [])))
 
 
