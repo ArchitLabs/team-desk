@@ -351,6 +351,28 @@ class Found(BaseModel):
 
 PAGE = 3   # matches a page: small, so a few tickets fill two
 
+# Tickets whose comments are read at the same time. Its
+# trace showed search_all reading them one after another,
+# each request waiting for the one before: the time was
+# the queue, not GitHub.
+AT_ONCE = 8
+
+
+async def comments_at_once(batch: list[TicketText],
+                           ) -> list[list[str]]:
+    """The comments of every ticket in `batch`, read at
+    the same time, in the batch's order."""
+    found: list[list[str]] = [[] for _ in batch]
+
+    async def read(i: int, t: TicketText) -> None:
+        await anyio.sleep(PACE)
+        found[i] = await comments_of(t)
+
+    async with anyio.create_task_group() as group:
+        for i, t in enumerate(batch):
+            group.start_soon(read, i, t)
+    return found
+
 
 def cursor_of(text: str, after: int) -> str:
     """Where the next page starts. Opaque to the client:
@@ -385,7 +407,7 @@ async def search_all(
     """Find tickets by their words, comments included.
 
     Slower than search_tickets: it reads every
-    ticket's comments, one ticket at a time. Use it
+    ticket's comments, a few tickets at a time. Use it
     when the words may be only in a comment. Returns
     a page of matches; when next_cursor is set, call
     again with it for the rest.
@@ -399,22 +421,24 @@ async def search_all(
         len(todo))
     found = []
     try:
-        for t in todo[read:]:
-            await anyio.sleep(PACE)
-            comments = await comments_of(t)
-            read += 1
-            log.info("search_all: read #%s", t.number)
-            # progress: a client that asked sees it now
-            await ctx.report_progress(
-                read, total=len(todo),
-                message=f"Read ticket #{t.number}, "
-                f"{read} of {len(todo)}")
-            if any(words in s.lower() for s in
-                   [t.title, t.description, *comments]):
-                found.append(brief(t))
-            if len(found) == PAGE and read < len(todo):
-                return Found(tickets=found,
-                             next_cursor=cursor_of(text, t.number))
+        for start in range(read, len(todo), AT_ONCE):
+            batch = todo[start:start + AT_ONCE]
+            for t, comments in zip(
+                    batch, await comments_at_once(batch)):
+                read += 1
+                log.info("search_all: read #%s", t.number)
+                # progress: a client that asked sees it now
+                await ctx.report_progress(
+                    read, total=len(todo),
+                    message=f"Read ticket #{t.number}, "
+                    f"{read} of {len(todo)}")
+                if any(words in s.lower() for s in
+                       [t.title, t.description, *comments]):
+                    found.append(brief(t))
+                if len(found) == PAGE and read < len(todo):
+                    return Found(tickets=found,
+                                 next_cursor=cursor_of(
+                                     text, t.number))
         return Found(tickets=found, next_cursor=None)
     finally:
         # however it ends: done, failed, or cancelled

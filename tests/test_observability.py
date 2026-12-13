@@ -155,6 +155,51 @@ def test_the_tracing_backend_runs_beside_team_desk():
     assert "TEAMDESK_AUDIT_FILE: /var/lib/team-desk/" in copies
 
 
+async def test_search_all_reads_its_tickets_at_once(
+        client, monkeypatch):
+    """The slow search, fixed from its trace: the comments
+    of a batch of tickets are read at the same time, and
+    the matches and pages are the same as before."""
+    import anyio
+    reading = most = 0
+    real = server.comments_of
+
+    async def counted(t):
+        nonlocal reading, most
+        reading += 1
+        most = max(most, reading)
+        await anyio.sleep(0.01)
+        try:
+            return await real(t)
+        finally:
+            reading -= 1
+
+    monkeypatch.setattr(server, "comments_of", counted)
+    page = await client.call_tool("search_all", {"text": "finance"})
+    assert [t["number"] for t in page.structured_content["tickets"]] == [8]
+    assert most > 1   # one after another, it would be 1
+
+
+async def test_its_trace_shows_the_requests_side_by_side(
+        client, system, spans, monkeypatch):
+    if system != "github":
+        pytest.skip("GitHub's requests, by name")
+    import anyio
+    import fakes
+
+    async def slow_github(request):   # each answer takes a while
+        await anyio.sleep(0.02)
+        return fakes.github(request)
+
+    monkeypatch.setattr(httpx2, "AsyncClient", lambda **kw: REAL_HTTP(
+        transport=httpx2.MockTransport(slow_github), **kw))
+    await client.call_tool("search_all", {"text": "finance"})
+    reads = named(spans, "GitHub GET /issues/")
+    assert len(reads) == 5   # every ticket's comments
+    first_end = min(s.end_time for s in reads)
+    assert all(s.start_time < first_end for s in reads)
+
+
 # ── The audit record ────────────────────────────────
 
 async def file_it(http, bearer):

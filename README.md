@@ -956,6 +956,12 @@ cd client && OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318 OTEL_SERVICE_NAME
 
 A request that carries no trace context starts its own trace at Team Desk.
 
+**Found from a trace: the slow search.** `search_all` reads every ticket's comments. Its trace showed one request to
+GitHub after another, each about 0.4 s and each waiting for the one before: seven tickets, 3.6 s. GitHub was not slow;
+the queue was. It now reads the comments of up to eight tickets at the same time (`AT_ONCE`, `comments_at_once`), so
+the same seven requests overlap in the trace and the call takes about 1.2 s, with the same matches, pages and
+progress.
+
 **Logs go to stderr, with the trace id.** stdout carries the protocol over stdio, so Team Desk logs with `logging`,
 to stderr, never with `print()`. It does not use MCP's own logging (`notifications/message`), which the spec
 deprecates in favour of stderr or OpenTelemetry, and which the model never needed: a log is for whoever runs the
