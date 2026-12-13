@@ -9,7 +9,8 @@
       "email": "teammate@example.com",
       "emailVerified": true,
       "realmRoles": [
-        "default-roles-team-desk"
+        "default-roles-team-desk",
+        "developer"
       ],
       "credentials": [
         {

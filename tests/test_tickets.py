@@ -18,9 +18,9 @@ async def test_negotiates_the_current_protocol(client: Client):
     assert client.protocol_version == "2026-07-28"
 
 
-async def test_lists_seven_tools(client: Client):
+async def test_lists_eight_tools(client: Client):
     tools = {t.name: t for t in (await client.list_tools()).tools}
-    assert len(tools) == 7
+    assert len(tools) == 8
     assert tools["get_ticket"].annotations.read_only_hint
 
 

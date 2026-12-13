@@ -9,12 +9,32 @@
       "email": "teammate@example.com",
       "emailVerified": true,
       "realmRoles": [
-        "default-roles-team-desk"
+        "default-roles-team-desk",
+        "developer"
       ],
       "credentials": [
         {
           "type": "password",
           "value": "cQD3hQdFdW6eTN8nb42b",
+          "temporary": false
+        }
+      ]
+    },
+    {
+      "username": "looker",
+      "enabled": true,
+      "firstName": "Look",
+      "lastName": "Er",
+      "email": "looker@example.com",
+      "emailVerified": true,
+      "realmRoles": [
+        "default-roles-team-desk",
+        "viewer"
+      ],
+      "credentials": [
+        {
+          "type": "password",
+          "value": "fGrhyV_i4ooMxOdojrmZ",
           "temporary": false
         }
       ]

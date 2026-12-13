@@ -12,8 +12,10 @@ as resources at docs://runbooks/{name}.
 http://127.0.0.1:8000/mcp, to this machine only. With
 TEAMDESK_ISSUER set to a Keycloak realm's URL, every
 HTTP request needs a token that realm issued for Team
-Desk (auth.py). Deployed, app.py serves it as copies
-behind an HTTPS proxy (compose.yaml).
+Desk (auth.py), and every tool call is checked against
+the caller's role in that token (access.py). Deployed,
+app.py serves it as copies behind an HTTPS proxy
+(compose.yaml).
 """
 import base64
 import hashlib
@@ -47,6 +49,7 @@ from pydantic import BaseModel, Field
 from starlette.requests import Request
 from starlette.responses import JSONResponse
 
+import access
 import docs
 from auth import KeycloakTokens
 from credentials import report, secret
@@ -165,7 +168,18 @@ def labelled(t: TicketDetail) -> TicketDetail:
                   for c in t.comments]))
 
 
-mcp = MCPServer(
+class TeamDesk(MCPServer):
+    """Every tool call comes through call_tool, so the
+    check is here: once per call, from the token of that
+    request, before the tool runs or asks anything."""
+
+    async def call_tool(self, name, arguments, context=None):
+        access.check(name)   # role, then budget (access.py)
+        return await super().call_tool(name, arguments,
+                                       context)
+
+
+mcp = TeamDesk(
     "Team Desk",
     instructions="The team's tickets and runbooks. "
     "Find, read, file and comment on tickets; find "
@@ -232,6 +246,32 @@ async def every(state: str, label: str | None = None,
     mine = [t for t in dry_run_tickets()
             if not label or label in t.labels]
     return mine + found
+
+
+class Me(BaseModel):
+    """Who Team Desk thinks is calling."""
+
+    user: str
+    roles: list[str] = Field(
+        description="From the token: what Keycloak says "
+        "this person is")
+    may_use: list[str] = Field(
+        description="The tools those roles allow")
+
+
+@mcp.tool(title="Who am I", annotations=READ_ONLY)
+def whoami() -> Me:
+    """Who Team Desk thinks is calling, and which tools
+    they may use.
+
+    Use it when a tool is refused, or the user asks what
+    they may do here.
+    """
+    who = access.caller()
+    log.info("whoami %s", who.user)
+    return Me(user=who.user, roles=sorted(who.roles),
+              may_use=[t for t, what in access.TOOLS.items()
+                       if who.may(what)])
 
 
 @mcp.tool(title="List tickets", annotations=READ_ONLY)

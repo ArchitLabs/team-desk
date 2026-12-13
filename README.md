@@ -6,9 +6,10 @@ An MCP server that gives Claude your team's tickets and runbooks.
 
 Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
 
-Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has seven tools:
+Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has eight tools:
 six over a team's tickets in one of two systems, the GitHub issues of a repository (by default the public
-`ArchitLabs/demo-service`) or the work items of a Jira project, and one that searches the team's runbooks. The
+`ArchitLabs/demo-service`) or the work items of a Jira project, one that searches the team's runbooks, and one that
+says who is calling. The
 runbooks are also resources, and a prompt triages a ticket with the runbook that fits it.
 
 | Tool | What it does |
@@ -20,6 +21,7 @@ runbooks are also resources, and a prompt triages a ticket with the runbook that
 | `create_ticket` | Files a new ticket, with a title, a description and labels, and asks the user for its priority |
 | `add_comment` | Adds a comment to one ticket, once the user has seen it and confirmed it |
 | `search_docs` | Finds runbooks by their words, and returns a link to each |
+| `whoami` | Says who Team Desk thinks is calling, their roles, and the tools those roles allow |
 
 Each tool is a Python function: its type hints become the tool's input schema and its docstring becomes the tool's
 description.
@@ -834,6 +836,90 @@ a new one first, then fix the file.
 The commit before the tag `secrets` is an exercise: the project's `.mcp.json` with its two tokens written in (invented
 values). Run `claude mcp get team-desk` there to see them printed, and `uv run tools/check_secrets.py --history` here
 to find the commit.
+
+## Who may do what: roles from the token
+
+Signed in, everyone could do everything: Keycloak said who you are, and every tool was open to you. Team Desk now
+checks, on every tool call, what the caller's role allows:
+
+| Role | May use |
+|---|---|
+| `viewer` | the reads: `list_tickets`, `search_tickets`, `search_all`, `get_ticket`, `search_docs` |
+| `developer` | the reads, and the writes: `create_ticket`, `add_comment` |
+
+`whoami` is open to anyone signed in. A tool with no rule in `access.py` is refused, so a new tool stays closed until
+someone says who may use it, and a user with neither role reads nothing.
+
+**The role comes from Keycloak, in the token.** `developer` and `viewer` are realm roles. The client scope
+`team-desk-roles` has a mapper that writes the user's realm roles into the access token as the claim `roles`, and it
+is a default scope, so every client gets it, Claude Code's included. Its scope mappings carry the two roles even into
+a client whose full scope is off. The realm file has all of it; a realm that already exists gets it from
+`deploy/keycloak/roles.sh`, run on the server in Team Desk's folder:
+
+```bash
+deploy/keycloak/roles.sh setup                       # the roles, the scope, added to every client
+deploy/keycloak/roles.sh grant teammate developer
+security find-generic-password -s <keychain item> -w \
+  | ssh <server> 'cd team-desk && deploy/keycloak/roles.sh add-user demo-viewer viewer'
+deploy/keycloak/roles.sh list                        # every user and their Team Desk roles
+```
+
+The password goes in on standard input, never as an argument. The local realm in `keycloak/` has two users:
+`teammate`, a developer, and `looker`, a viewer.
+
+**Checked on every call, from that call's token.** Every tool call goes through `call_tool`, and `TeamDesk`, the
+server class in `server.py`, checks there before the tool runs and before it asks the user anything:
+
+```python
+class TeamDesk(MCPServer):
+    async def call_tool(self, name, arguments, context=None):
+        access.check(name)   # role, then budget (access.py)
+        return await super().call_tool(name, arguments, context)
+```
+
+`access.check` reads the caller from the request's own token, with the SDK's `get_access_token()`: never from a
+session, never from a decision made at sign-in. The client sends the token with every request, so a viewer and a
+developer can share one copy of Team Desk, one after the other, and each call is decided on its own. A refused call
+is a tool error the model reads and passes on:
+
+```
+Refused: create_ticket needs the developer role. demo-viewer has viewer. Ask a Team Desk admin for the role;
+signing in again won't change it.
+```
+
+Team Desk's log says who asked for what: `demo-viewer (viewer): create_ticket refused`. The client may well have asked
+the user to approve the call first (Claude Code does, for every write): that approval is the user's, and the role is
+still Team Desk's to check.
+
+A role given or taken away in Keycloak reaches Team Desk with the user's next token: Team Desk reads the token, not
+Keycloak, and the realm's tokens last 15 minutes (`accessTokenLifespan`).
+
+**A role, not a scope.** A scope is what a client asked for and the user agreed to; a role is what the person is.
+Team Desk asks for one scope, `mcp:tools`, and keeps it that way: the MCP security best practices advise a minimal
+scope set, because clients ask for every scope a server lists. A missing scope gets `403 insufficient_scope`, which
+tells a client to ask again; a missing role is not fixed by asking again, so it is a refusal that says who to ask.
+
+**A budget per caller.** Each caller may make `TEAMDESK_CALLS_PER_MINUTE` tool calls a minute (default 30); one more
+is refused with how long to wait. It is counted per person, from the token, so one runaway agent slows only its own
+user. Each copy counts its own calls.
+
+**Team Desk never forwards your token to GitHub.** It would be the shortest way to "act as the user": take the token
+Claude Code sent and pass it on. The MCP specification forbids it. Its authorization security considerations: "The
+MCP server MUST NOT pass through the token it received from the MCP client"; a call to an upstream API uses "a
+separate token, issued by the upstream authorization server"
+([security considerations](https://modelcontextprotocol.io/specification/2026-07-28/basic/authorization/security-considerations)).
+The [security best practices](https://modelcontextprotocol.io/specification/2026-07-28/basic/security_best_practices#token-passthrough)
+say why: the downstream API "may incorrectly trust the token as if it came from the MCP server"; controls such as rate
+limiting are bypassed; and the server can no longer tell its callers apart in its own logs. The token is made out to
+Team Desk (its audience), so it is good here and nowhere else.
+
+So GitHub sees Team Desk's own `GITHUB_TOKEN`, whoever asked (`github_backend.py`). That makes Team Desk a deputy: it
+can file an issue that a viewer could not, and the role check is what keeps it from doing so on a viewer's behalf.
+
+`uv run pytest` checks it over HTTP with tokens the tests sign (`tests/test_access.py`): both roles read; the developer
+files and is asked for the priority; the viewer is refused before any form, and nothing is filed; a user with no role
+reads nothing; `whoami` reads the token; two people, one after the other, each decided by their own token; the budget;
+every tool has a rule; and GitHub gets Team Desk's own token.
 
 ## Versions
 

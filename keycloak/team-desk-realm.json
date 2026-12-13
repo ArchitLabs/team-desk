@@ -3,6 +3,18 @@
   "displayName": "Team Desk",
   "enabled": true,
   "accessTokenLifespan": 900,
+  "roles": {
+    "realm": [
+      {
+        "name": "developer",
+        "description": "Team Desk: reads, files tickets and comments"
+      },
+      {
+        "name": "viewer",
+        "description": "Team Desk: reads tickets and runbooks"
+      }
+    ]
+  },
   "clientScopes": [
     {
       "name": "mcp:tools",
@@ -58,11 +70,37 @@
           }
         }
       ]
+    },
+    {
+      "name": "team-desk-roles",
+      "description": "The user's Team Desk roles, in the access token as `roles`",
+      "protocol": "openid-connect",
+      "attributes": {
+        "include.in.token.scope": "false",
+        "display.on.consent.screen": "false"
+      },
+      "protocolMappers": [
+        {
+          "name": "roles",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-usermodel-realm-role-mapper",
+          "config": {
+            "claim.name": "roles",
+            "multivalued": "true",
+            "jsonType.label": "String",
+            "access.token.claim": "true",
+            "id.token.claim": "false",
+            "userinfo.token.claim": "false",
+            "introspection.token.claim": "true"
+          }
+        }
+      ]
     }
   ],
   "defaultDefaultClientScopes": [
     "basic",
-    "profile"
+    "profile",
+    "team-desk-roles"
   ],
   "defaultOptionalClientScopes": [
     "mcp:tools",
@@ -139,9 +177,23 @@
           }
         }
       ],
-      "defaultClientScopes": ["basic", "profile"],
-      "optionalClientScopes": ["mcp:tools"],
+      "defaultClientScopes": [
+        "basic",
+        "profile"
+      ],
+      "optionalClientScopes": [
+        "mcp:tools"
+      ],
       "fullScopeAllowed": false
+    }
+  ],
+  "scopeMappings": [
+    {
+      "clientScope": "team-desk-roles",
+      "roles": [
+        "developer",
+        "viewer"
+      ]
     }
   ]
 }
