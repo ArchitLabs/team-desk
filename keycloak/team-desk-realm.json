@@ -142,6 +142,31 @@
       "defaultClientScopes": ["basic", "profile"],
       "optionalClientScopes": ["mcp:tools"],
       "fullScopeAllowed": false
+    },
+    {
+      "clientId": "team-desk-api",
+      "name": "Team Desk from the Claude API",
+      "description": "A script that signs in as itself (client credentials): its tokens are for Team Desk, with mcp:tools",
+      "publicClient": false,
+      "clientAuthenticatorType": "client-secret",
+      "serviceAccountsEnabled": true,
+      "standardFlowEnabled": false,
+      "directAccessGrantsEnabled": false,
+      "protocolMappers": [
+        {
+          "name": "audience: Team Desk",
+          "protocol": "openid-connect",
+          "protocolMapper": "oidc-audience-mapper",
+          "config": {
+            "included.custom.audience": "${TEAMDESK_URL:http://127.0.0.1:8000/mcp}",
+            "access.token.claim": "true",
+            "id.token.claim": "false"
+          }
+        }
+      ],
+      "defaultClientScopes": ["basic", "mcp:tools"],
+      "optionalClientScopes": [],
+      "fullScopeAllowed": false
     }
   ]
 }
