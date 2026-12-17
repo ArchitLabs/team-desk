@@ -26,6 +26,57 @@ runbooks are also resources, and a prompt triages a ticket with the runbook that
 Each tool is a Python function: its type hints become the tool's input schema and its docstring becomes the tool's
 description.
 
+## The whole system
+
+One request, "What is blocking the release? Then file a ticket.", passes every part of this repository:
+
+```
+ Claude  ->  the app (Claude Code, or another client)
+                |  https, with an access token from Keycloak
+                v
+             Caddy :443  ->  Team Desk, copy 1 or copy 2
+                               |  1. is this token for me?   auth.py
+                               |  2. may this person?        access.py
+                               |  3. run the tool            server.py
+                               v
+                             GitHub or Jira                  tickets.py
+ left behind:  a trace in Jaeger (telemetry.py), a line per write (audit.py)
+```
+
+Claude only asks for a tool. The app sends the call, and Team Desk decides and does the work. Nothing is remembered
+between two requests: each one carries its own token, so either copy can answer it.
+
+### What it does, and the test that holds it to it
+
+| Property | What Team Desk does | Proof |
+|---|---|---|
+| Sign-in | Accepts only tokens Keycloak made for Team Desk | `test_other_tokens_are_refused` |
+| Roles | Checks the caller's role on every call, before the tool runs | `test_the_viewer_is_refused_before_any_form` |
+| Secrets | Keeps none in the repository | `test_mcp_json_reads_every_credential_from_a_variable` |
+| Tests | Runs them all on every push, with no model and no network | `test_every_push_runs_the_tests` |
+| Traces | Makes every tool call a trace | `test_every_tool_call_is_a_span` |
+| Audit | Records who asked for every write, done or refused | `test_a_write_is_audited_with_who_asked` |
+| Scale | Runs as two copies that share one key and one record | `test_the_copies_share_one_key_and_one_record` |
+
+### What it does not do
+
+- It runs on one small server: if that machine stops, Team Desk stops.
+- Jaeger keeps the traces in memory: a restart empties it. The audit record is a file, and stays.
+- Each copy counts a caller's calls on its own, so two copies allow up to twice the budget.
+- Without a GitHub token a write is a dry run, kept in `outbox.json` by the copy that filed it.
+
+### Make it yours
+
+| To change | Change |
+|---|---|
+| The tickets | `GITHUB_REPO`, or `TEAMDESK_BACKEND=jira`; another system is one new class with the methods in `tickets.py` |
+| The runbooks | the Markdown files in `runbooks/` |
+| Who may do what | `ROLES` and `TOOLS` in `access.py`, then `deploy/keycloak/roles.sh` for the people |
+| The address | `TEAMDESK_HOST` in `.env` on your server |
+
+The tests stay as they are: they tell you when a change breaks one of the properties above. `PRESENT.md` has three
+lines for a resume and five interview questions, each with the code that backs it.
+
 ## How the tools are designed
 
 A model picks a tool by reading its name and description, so each one says what it does and when to use it, and
@@ -1003,7 +1054,8 @@ not, the record leads to the trace, holds no token and no text, names the client
 
 ## Versions
 
-Each tag is a working state of the project, from the first two tools to a deployed, secured server.
+Each tag is a working state of the project, from the first two tools to a deployed, secured server. The tag
+`capstone` is the whole of it, with nothing new in the server.
 
 ## License
 
