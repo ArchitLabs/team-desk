@@ -17,7 +17,8 @@ Say only what you can show. Each line has its proof.
 
 3. Traced every tool call with OpenTelemetry, and cut one
    search from 3.6 s to 1.2 s by overlapping its requests.
-   Proof: `git show -s observability`, seven demo tickets.
+   Proof: `git log -1 --format=%s observability`.
+   Seven demo tickets.
    Run it on your own and write your own numbers.
 
 ## In an interview: five questions
