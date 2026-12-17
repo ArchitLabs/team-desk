@@ -1,0 +1,36 @@
+# Lists Team Desk in the official MCP Registry: its
+# server.json, never its code. Started by hand only, because
+# a published version cannot be changed or removed.
+name: publish to the MCP Registry
+on:
+  workflow_dispatch:
+    inputs:
+      confirm:
+        description: The server's full name, to confirm
+        required: true
+
+jobs:
+  publish:
+    if: inputs.confirm == 'io.github.ArchitLabs/team-desk'
+    runs-on: ubuntu-latest
+    # add a required reviewer to this environment in GitHub
+    environment: mcp-registry
+    permissions:
+      # GitHub signs who is running this: no secret to keep
+      id-token: write
+      contents: read
+    env:
+      VERSION: v1.8.34
+      SHA256: 30151c42b54148b753b35822aad96b3c408455adbd253a88a41acf94b00a8692
+    steps:
+      - uses: actions/checkout@v7
+      - name: Get mcp-publisher, and check it
+        run: |
+          file=mcp-publisher_linux_amd64.tar.gz
+          curl -fsSLO "https://github.com/modelcontextprotocol/registry/releases/download/$VERSION/$file"
+          echo "$SHA256  $file" | sha256sum --check
+          tar xzf "$file" mcp-publisher
+      - run: ./mcp-publisher validate
+      # proves the namespace: io.github.ArchitLabs/*
+      - run: ./mcp-publisher login github-oidc
+      - run: ./mcp-publisher publish

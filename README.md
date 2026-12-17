@@ -1052,6 +1052,36 @@ page not public; and over HTTP with signed tokens, a write is recorded with who 
 not, the record leads to the trace, holds no token and no text, names the client as it names itself, and
 `audit.py 101` answers who filed it.
 
+## Listed for others: server.json and the MCP Registry
+
+The [MCP Registry](https://modelcontextprotocol.io/registry/about) is the official list of publicly reachable MCP
+servers. It holds a description of each server, never its code. `server.json` is Team Desk's:
+
+| Field | What it says |
+|---|---|
+| `name` | `io.github.ArchitLabs/team-desk`: the part before the slash is an account or a domain its publisher has proved |
+| `title`, `description` | What people read; the description is at most 100 characters |
+| `version` | `0.1.0`, the project's. A published version cannot be changed: a fix is a new version |
+| `remotes` | Where Team Desk answers: its address, over Streamable HTTP |
+
+There is no `packages` entry, because Team Desk is not on PyPI. `mcp-publisher init` writes one (it sees
+`pyproject.toml`), and `mcp-publisher validate` accepts it: validate checks the file's shape, not whether what it names
+exists. `tests/test_registry.py` checks what validate cannot: the name, the version, the address, and no secret.
+
+```bash
+mcp-publisher validate      # sends server.json to the registry to be checked; publishes nothing
+uv run pytest -v tests/test_registry.py
+```
+
+**Not published.** The registry is for servers anyone can reach and use; it does not list private ones, and Team Desk
+signs in one team's people. If you run a Team Desk that is open to everyone, change `name` to your own account and
+`remotes` to your address, then start `.github/workflows/publish-mcp.yml` by hand. It proves the account with GitHub's
+own signed identity for the run (OIDC), so there is no token to keep. An organization's name needs that route or a token
+that can read the organization's members: `mcp-publisher login github` proves only a personal account today.
+
+Publishing is public and stays: `mcp-publisher status --status deleted` hides a version from the list, and its
+record can still be read.
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server. The tag
