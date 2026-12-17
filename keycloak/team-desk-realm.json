@@ -123,6 +123,7 @@
               ],
               "cimd-restrict-same-domain": false,
               "only-allow-confidential-client": false,
+              "accept-public-client-with-confidential-client-only-grant": true,
               "cimd-resource-indicator-allow-list": [
                 "${TEAMDESK_URL:http://127.0.0.1:8000/mcp}"
               ]

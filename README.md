@@ -709,7 +709,10 @@ docker run --name keycloak -p 127.0.0.1:8180:8080 \
   `127.0.0.1`, where Claude Code's sign-in comes back to (its callback, on a port that changes from one sign-in to the
   next). Keycloak fetches the document when the client first asks and makes a client from it: nobody registers Claude
   Code by hand, and nothing is registered again on every connection, as Dynamic Client Registration (deprecated in
-  2026-07-28) would;
+  2026-07-28) would. The claude.ai apps bring their own document, which also lists a grant that Keycloak keeps for
+  confidential clients; `accept-public-client-with-confidential-client-only-grant` lets that document through, and
+  without it they get "We are sorry… invalid request" instead of the sign-in page
+  ([keycloak#50362](https://github.com/keycloak/keycloak/issues/50362));
 - the same profile's resource indicator allow list: Team Desk's URL. The client asks for a token for that URL (the
   `resource` parameter), and Keycloak writes it in the token's audience, `aud`;
 - `wiki-cli`, a client of another service, the team's wiki, whose tokens Keycloak makes out to the wiki. It is there
