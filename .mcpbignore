@@ -1,0 +1,19 @@
+# The bundle holds only what Team Desk needs to run:
+# leave everything out, then name what goes in
+/*
+!/manifest.json
+!/pyproject.toml
+!/uv.lock
+!/LICENSE
+!/server.py
+!/access.py
+!/audit.py
+!/auth.py
+!/credentials.py
+!/docs.py
+!/github_backend.py
+!/jira_backend.py
+!/local_backend.py
+!/telemetry.py
+!/tickets.py
+!/runbooks

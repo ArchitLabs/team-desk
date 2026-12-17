@@ -1,0 +1,52 @@
+{
+  "manifest_version": "0.4",
+  "name": "team-desk",
+  "display_name": "Team Desk",
+  "version": "0.1.0",
+  "description": "Your team's tickets and runbooks: read, search and file them.",
+  "author": { "name": "ArchitLabs", "url": "https://github.com/ArchitLabs" },
+  "repository": { "type": "git", "url": "https://github.com/ArchitLabs/team-desk" },
+  "license": "MIT",
+  "server": {
+    "type": "uv",
+    "entry_point": "server.py",
+    "mcp_config": {
+      "command": "uv",
+      "args": ["run", "--frozen", "--no-dev", "--directory", "${__dirname}", "server.py"],
+      "env": {
+        "GITHUB_REPO": "${user_config.github_repo}",
+        "GITHUB_TOKEN": "${user_config.github_token}"
+      }
+    }
+  },
+  "user_config": {
+    "github_repo": {
+      "type": "string",
+      "title": "Repository",
+      "description": "The GitHub repository whose issues are your team's tickets",
+      "default": "ArchitLabs/demo-service"
+    },
+    "github_token": {
+      "type": "string",
+      "title": "GitHub token",
+      "description": "Only to file tickets and comment. Leave it empty for a dry run",
+      "sensitive": true,
+      "default": ""
+    }
+  },
+  "tools": [
+    { "name": "whoami", "description": "Who Team Desk thinks is calling" },
+    { "name": "list_tickets", "description": "List the team's tickets" },
+    { "name": "search_tickets", "description": "Find tickets by their words" },
+    { "name": "search_all", "description": "Find tickets by their words, comments included" },
+    { "name": "get_ticket", "description": "Read one ticket in full" },
+    { "name": "create_ticket", "description": "File a ticket, after asking for its priority" },
+    { "name": "add_comment", "description": "Comment on a ticket, after you confirm it" },
+    { "name": "search_docs", "description": "Find runbooks by their words" }
+  ],
+  "prompts_generated": true,
+  "compatibility": {
+    "platforms": ["darwin", "win32", "linux"],
+    "runtimes": { "python": ">=3.13" }
+  }
+}
