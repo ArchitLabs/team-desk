@@ -18,6 +18,10 @@ jobs:
       - name: pytest
         run: uv run pytest -v
 
+      # api/: what connector.py sends, with no key and no network
+      - name: pytest (api)
+        run: cd api && uv run pytest -v
+
       # 2. Over stdio: the Inspector starts the real server
       #    as a client would. A non-zero exit fails the job
       - uses: actions/setup-node@v7

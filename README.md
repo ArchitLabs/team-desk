@@ -445,7 +445,7 @@ What the options say (`OPTIONS` in `triage.py`):
 - **`strict_mcp_config=True`** and **`setting_sources=[]`** keep the agent to what this file says: no `.mcp.json`,
   no settings files and no allow rules from the machine it runs on. To take Team Desk from a project's `.mcp.json`
   instead, drop `mcp_servers` and `strict_mcp_config` and set `setting_sources=["project"]`.
-- **`env`** sets two variables for Claude Code: `ENABLE_TOOL_SEARCH=false` loads Team Desk's seven tools up
+- **`env`** sets two variables for Claude Code: `ENABLE_TOOL_SEARCH=false` loads Team Desk's tools up
   front, and `ENABLE_CLAUDEAI_MCP_SERVERS=false` keeps out the claude.ai connectors of a login on the machine.
 - **`model`, `max_turns` and `max_budget_usd`** keep a run small: Claude Haiku 5.5, at most 30 turns and five cents.
   One recorded run took 14 turns and cost $0.0020 on Claude Haiku; the last line prints what it cost.
@@ -715,7 +715,8 @@ docker run --name keycloak -p 127.0.0.1:8180:8080 \
 - `wiki-cli`, a client of another service, the team's wiki, whose tokens Keycloak makes out to the wiki. It is there
   so you can see Team Desk refuse a token that is not for it.
 
-`keycloak/team-desk-users-0.json` adds a test user, `teammate`, with a password for this local realm only.
+`keycloak/team-desk-users-0.json` adds two test users, `teammate` (developer) and `looker` (viewer), with a password for
+this local realm only.
 
 **Start Team Desk** and tell it where Keycloak is:
 
@@ -1138,7 +1139,7 @@ uv run tools/try_bundle.py dist/team-desk.mcpb
   `pyproject.toml` and `uv.lock` instead, and Claude Desktop installs the packages. So the first start needs the
   internet.
 - **`.mcpbignore` leaves everything out, then names what goes in.** Without it the bundle held this machine's `.venv`
-  and `outbox.json`: 2,699 files. With it, 21. A module or folder that is missing from the list is missing from the
+  and `outbox.json`: 2,699 files. With it, 22. A module or folder that is missing from the list is missing from the
   bundle without a warning; `tools/try_bundle.py` is how you notice.
 
 **The plugin.** `.claude-plugin/plugin.json` declares the same command. `.claude-plugin/marketplace.json` lets Claude
@@ -1160,10 +1161,83 @@ GitHub token, which is marked `sensitive`. Its default is empty on purpose: with
 Neither is in a directory. Anthropic's directory no longer takes desktop extensions; a local server goes there inside
 a plugin.
 
+## From the Claude API: api/
+
+`client/` runs the tool loop itself: Claude asks for a call, the script makes it. `api/connector.py` hands the whole
+connection to the Claude API's [MCP connector](https://platform.claude.com/docs/en/agents-and-tools/mcp-connector):
+one request names Team Desk's address, and Anthropic's servers connect to it, read its tools and make every call
+Claude asks for. The script has no MCP client (`api/pyproject.toml` has no `mcp`); the calls come back inside the
+response, an `mcp_tool_use` block for each call and an `mcp_tool_result` block for each result.
+
+```bash
+cd api
+cp .env.example .env     # fill it in, then export it to your shell
+uv run connector.py "Which release blockers are open on Team Desk?"
+```
+
+A request needs two halves, and the beta header `mcp-client-2025-11-20`:
+
+- **`mcp_servers`**: where the server is (`url`), a `name`, and an `authorization_token` if it asks for sign-in;
+- **an `mcp_toolset` in `tools`** that names that server. Every server needs exactly one.
+
+**Only a public server.** The calls come from Anthropic's servers (from the addresses on its
+[IP addresses](https://platform.claude.com/docs/en/api/ip-addresses) page), so the server must be reachable from the
+internet over HTTPS. Point `TEAMDESK_URL` at a Team Desk on `127.0.0.1` and the API answers that it could not connect:
+the connection is made from Anthropic's servers, which cannot reach your machine. A stdio server cannot be connected
+at all.
+
+**Signing in is yours.** The API runs no OAuth flow and refreshes nothing: you get the token and pass it as
+`authorization_token`. With no token, Team Desk refuses Anthropic's request and the API answers with an
+authentication error. `connector.py` signs in as itself, with Keycloak's client credentials grant: the realm's client
+`team-desk-api` (confidential, a service account, no browser sign-in) gets tokens whose audience is Team Desk's URL
+and whose scope is `mcp:tools`, so Team Desk checks them exactly as it checks Claude Code's,
+the role included. The script finds
+Keycloak through Team Desk's metadata, as any MCP client does, and asks for a new token when less than a minute of
+the old one is left (the realm's tokens last 15 minutes). An app that calls Team Desk for a person would run the
+sign-in with that person instead (authorization code with PKCE) and keep their refresh token.
+
+On a server that already has the realm, importing it again changes nothing: add the client in Keycloak's admin
+console (Clients, Create client, Client authentication on, Service accounts roles on, standard flow off; then the
+client scope `mcp:tools` as a default scope and an audience mapper with Team Desk's URL as the custom audience), and
+copy its secret from the Credentials tab.
+
+**It needs a role too.** A service account is a user like any other, and starts with no Team Desk role, so every read is
+refused until it has one. `viewer` is enough for the three reads:
+
+```bash
+deploy/keycloak/roles.sh setup      # only for a client added by hand: puts the roles in its tokens
+deploy/keycloak/roles.sh grant service-account-team-desk-api viewer
+```
+
+**Only the tools it needs.** `ALLOWED` switches every tool off (`default_config: {"enabled": false}`) and turns the
+three reads back on in `configs`: an allowlist. A denylist is the other way round, every tool on and the ones you do
+not want off. A name in `configs` that the server does not have is not an error, so a misspelt tool is simply off.
+
+**Tools only.** Of everything a server offers, the connector uses tools: Team Desk's runbooks (resources), its
+`triage` prompt and `create_ticket`'s question to the user do not reach Claude this way. For those, run your own
+client, as `client/` does, and use the SDK's helpers (`anthropic.lib.tools.mcp`) with the tool runner.
+
+**A pinned tool list.** A server can change its tools between two requests. With the beta header
+`mcp-client-2026-09-15` (everything `mcp-client-2025-11-20` does, and more), a response starts with an
+`mcp_tool_listing` block: the tool list the API read from the server. `uv run connector.py pin` saves that list to
+`pinned-tools.json`; from then on, every request sends it as the toolset's `tools`, the API does not ask Team Desk
+for its tools, and the allowlist still applies. Read the file before you trust it. Inside one conversation, sending
+the assistant's message back with its listing block does the same for the requests after it.
+
+**Where else.** [Managed Agents](https://platform.claude.com/docs/en/managed-agents/mcp-connector) declare MCP
+servers on the agent and take their credentials from a vault at each session, and can refresh an OAuth token for
+you. The MCP connector is not covered by zero data retention: what passes to and from the server is kept under
+Anthropic's standard retention.
+
+`uv run pytest` in `api/` checks what the script sends, with no key and no network.
+
+The commit before the tag `api-connector` is an exercise: the first try, with every tool on and no token. Run it
+against Team Desk's public address, then against a Team Desk on `127.0.0.1`, and read what the API says.
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server. The tag
-`capstone` is the whole of it, with nothing new in the server.
+`capstone` is the whole of it.
 
 ## License
 
