@@ -1,0 +1,18 @@
+{
+  "$schema": "https://static.modelcontextprotocol.io/schemas/2025-12-11/server.schema.json",
+  "name": "io.github.ArchitLabs/team-desk",
+  "title": "Team Desk",
+  "description": "Read, search and file a team's tickets, and find the runbook that fits.",
+  "repository": {
+    "url": "https://github.com/ArchitLabs/team-desk",
+    "source": "github",
+    "id": "1492467658"
+  },
+  "version": "0.1.0",
+  "remotes": [
+    {
+      "type": "streamable-http",
+      "url": "https://teamdesk.skillii.com/mcp"
+    }
+  ]
+}
