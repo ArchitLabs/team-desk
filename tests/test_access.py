@@ -212,3 +212,13 @@ def test_the_realm_puts_the_roles_in_the_token():
     assert "team-desk-roles" in realm["defaultDefaultClientScopes"]
     assert realm["scopeMappings"] == [{"clientScope": "team-desk-roles",
                                        "roles": ["developer", "viewer"]}]
+
+
+def test_the_api_client_gets_its_roles_in_the_token():
+    """team-desk-api names its own client scopes, so the
+    realm's default list does not reach it."""
+    import json
+    from pathlib import Path
+    realm = json.loads(Path("keycloak/team-desk-realm.json").read_text())
+    api = next(c for c in realm["clients"] if c["clientId"] == "team-desk-api")
+    assert {"mcp:tools", "team-desk-roles"} <= set(api["defaultClientScopes"])

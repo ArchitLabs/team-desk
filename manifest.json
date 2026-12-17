@@ -37,6 +37,7 @@
   "tools": [
     { "name": "whoami", "description": "Who Team Desk thinks is calling" },
     { "name": "list_tickets", "description": "List the team's tickets" },
+    { "name": "show_board", "description": "Show the release board: every open ticket" },
     { "name": "search_tickets", "description": "Find tickets by their words" },
     { "name": "search_all", "description": "Find tickets by their words, comments included" },
     { "name": "get_ticket", "description": "Read one ticket in full" },

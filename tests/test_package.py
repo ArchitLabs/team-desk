@@ -62,6 +62,16 @@ def test_everything_the_server_needs_is_packed():
     assert needed | {"runbooks"} <= PACKED
 
 
+def test_every_page_the_server_reads_is_packed():
+    """A missing page gives no warning when the bundle is
+    packed, and the server it holds does not start."""
+    code = "".join((ROOT / name).read_text()
+                   for name in PACKED if name.endswith(".py"))
+    pages = set(re.findall(r"[\"']([\w-]+\.html)[\"']", code))
+    assert "board.html" in pages   # show_board's view
+    assert pages <= PACKED
+
+
 def test_no_package_holds_a_secret():
     for settings in (EXTENSION["user_config"],
                      PLUGIN["userConfig"]):

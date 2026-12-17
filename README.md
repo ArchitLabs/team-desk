@@ -301,7 +301,7 @@ Python SDK does not implement it yet, so Team Desk keeps the call open and repor
 
 ## Tests: no model, no network
 
-`uv run pytest` checks every tool, resource and prompt in well under a second, with no model, no token and nothing
+`uv run pytest` checks every tool, resource and prompt in a few seconds, with no model, no token and nothing
 sent to GitHub or Jira:
 
 - **The test stands where Claude stands.** The SDK's `Client`, given the server object itself (`Client(server.mcp)`),

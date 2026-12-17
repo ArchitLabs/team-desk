@@ -207,7 +207,7 @@
           }
         }
       ],
-      "defaultClientScopes": ["basic", "mcp:tools"],
+      "defaultClientScopes": ["basic", "mcp:tools", "team-desk-roles"],
       "optionalClientScopes": [],
       "fullScopeAllowed": false
     }

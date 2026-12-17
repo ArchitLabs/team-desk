@@ -16,4 +16,5 @@
 !/local_backend.py
 !/telemetry.py
 !/tickets.py
+!/board.html
 !/runbooks
