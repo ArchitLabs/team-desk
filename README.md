@@ -6,8 +6,8 @@ An MCP server that gives Claude your team's tickets and runbooks.
 
 Ask Claude "what is blocking the release?" and it reads the real tickets to answer.
 
-Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has eight tools:
-six over a team's tickets in one of two systems, the GitHub issues of a repository (by default the public
+Team Desk is built on the [MCP Python SDK](https://github.com/modelcontextprotocol/python-sdk) v2. It has nine tools:
+seven over a team's tickets in one of two systems, the GitHub issues of a repository (by default the public
 `ArchitLabs/demo-service`) or the work items of a Jira project, one that searches the team's runbooks, and one that
 says who is calling. The
 runbooks are also resources, and a prompt triages a ticket with the runbook that fits it.
@@ -15,6 +15,7 @@ runbooks are also resources, and a prompt triages a ticket with the runbook that
 | Tool | What it does |
 |---|---|
 | `list_tickets` | Lists tickets, newest first: by state, or every ticket with one label such as `release-blocker` |
+| `show_board` | Shows the user the release board: a view with every open ticket, drawn inside the chat by apps that support MCP Apps |
 | `search_tickets` | Finds tickets, open or closed, whose title or description contains some words, such as `VAT` |
 | `search_all` | Finds tickets by their words, comments included: slow, so it reports progress, stops when cancelled, and returns a page at a time |
 | `get_ticket` | Reads one ticket in full: its labels, description and every comment |
@@ -184,6 +185,32 @@ The runbooks are demo content for the demo-service tickets. Replace them with yo
 
 The commit before the tag `docs` is an exercise: everything but the completion handler. Claude Code's `@` menu offers
 the template, and nothing to fill it with.
+
+## The release board: an MCP App
+
+`show_board` returns the open tickets as data, like any tool. It also names a page, `ui://team-desk/board`, in its
+`_meta.ui.resourceUri`. An app that supports [MCP Apps](https://modelcontextprotocol.io/extensions/apps/overview) reads
+that page from Team Desk with `resources/read` and draws it in a sandboxed frame in the conversation. Any other app,
+Claude Code among them, uses the result as text.
+
+The page is `board.html`: HTML and JavaScript in one file, no build step and nothing loaded from elsewhere, so it needs
+no `csp`. Python never draws it, and the model never writes it. It talks to the app around it with JSON-RPC messages:
+
+| What happens | Message |
+|---|---|
+| The page is ready | `ui/initialize`, then `ui/notifications/initialized` |
+| The tool's result arrives | `ui/notifications/tool-result`, from the app |
+| A ticket is clicked, or Refresh | `tools/call` to the app, which calls Team Desk's `get_ticket` or `show_board` |
+| Ask Claude about this ticket | `ui/message`: the app decides, and asks the user |
+
+A ticket's words go into the page as text (`textContent`), never as HTML: anyone can file a ticket.
+
+Try it in the MCP Inspector's Apps tab, or check it from the command line:
+
+```bash
+npx @modelcontextprotocol/inspector --cli uv run server.py \
+  --method tools/call --tool-name show_board --app-info --advertise-apps
+```
 
 ## A long tool: progress, cancellation and pages
 
@@ -844,7 +871,7 @@ checks, on every tool call, what the caller's role allows:
 
 | Role | May use |
 |---|---|
-| `viewer` | the reads: `list_tickets`, `search_tickets`, `search_all`, `get_ticket`, `search_docs` |
+| `viewer` | the reads: `list_tickets`, `show_board`, `search_tickets`, `search_all`, `get_ticket`, `search_docs` |
 | `developer` | the reads, and the writes: `create_ticket`, `add_comment` |
 
 `whoami` is open to anyone signed in. A tool with no rule in `access.py` is refused, so a new tool stays closed until

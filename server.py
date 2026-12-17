@@ -31,6 +31,7 @@ from typing import Annotated, Literal
 
 import anyio
 from mcp.server import MCPServer
+from mcp.server.apps import Apps
 from mcp.server.auth.settings import AuthSettings
 from mcp.server.mcpserver import (
     AcceptedElicitation, Context, Elicit, ElicitationResult,
@@ -183,6 +184,43 @@ def labelled(t: TicketDetail) -> TicketDetail:
                   for c in t.comments]))
 
 
+# ── The release board: a view for the user ─────────
+# An MCP App: a tool, and the page that shows its result.
+# The page is board.html, served like any resource; an
+# app that can't show pages uses the result as text.
+BOARD = "ui://team-desk/board"
+apps = Apps()
+apps.add_html_resource(
+    BOARD, Path(__file__).with_name("board.html").read_text(),
+    title="Release board", prefers_border=True)
+
+
+class Board(BaseModel):
+    """The open tickets, in the board's two columns."""
+
+    blocking: list[Ticket] = Field(
+        description="Labelled release-blocker")
+    others: list[Ticket]
+
+
+@apps.tool(resource_uri=BOARD, title="Show the release board",
+           annotations=ToolAnnotations(read_only_hint=True))
+async def show_board() -> Board:
+    """Show the user the release board: every open
+    ticket, the ones blocking the release first.
+
+    Use it when the user asks to see the board. To
+    answer a question yourself, use list_tickets.
+    """
+    log.info("show_board")
+    found = [brief(t) for t in await every("open")]
+    return Board(
+        blocking=[t for t in found
+                  if "release-blocker" in t.labels],
+        others=[t for t in found
+                if "release-blocker" not in t.labels])
+
+
 class TeamDesk(MCPServer):
     """Every tool call comes through call_tool, so the
     check is here: once per call, from the token of that
@@ -203,6 +241,7 @@ mcp = TeamDesk(
     "runbooks with search_docs and read them at "
     "docs://runbooks/{name}." + UNTRUSTED_RULE
     + ("" if tickets.writes else DRY_RUN),
+    extensions=[apps],   # the board and its tool
     **signin,
     **copies,
 )

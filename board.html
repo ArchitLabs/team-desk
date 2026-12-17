@@ -1,0 +1,167 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="color-scheme" content="light dark">
+<title>Release board</title>
+<style>
+  body { font: 18px/1.4 system-ui, sans-serif; margin: 0;
+         padding: 16px; }
+  h2 { font-size: 18px; margin: 0 0 8px; }
+  button { font: inherit; cursor: pointer;
+           border-radius: 10px; padding: 10px 14px;
+           border: 1px solid #8886; }
+  #columns { display: grid; gap: 16px;
+             grid-template-columns: 1fr 1fr; }
+  .card { display: block; width: 100%; text-align: left;
+          margin-bottom: 8px; }
+  .blocking .card { border-left: 6px solid #d2483c; }
+  #comments { border-left: 3px solid #8886;
+              padding-left: 12px; }
+  #text, #comments { white-space: pre-wrap; }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<div id="board">
+  <div id="columns">
+    <section class="blocking">
+      <h2>Blocks the release</h2><div id="blocking"></div>
+    </section>
+    <section>
+      <h2>Also open</h2><div id="others"></div>
+    </section>
+  </div>
+  <button id="refresh">Refresh</button>
+</div>
+<div id="ticket" hidden>
+  <h2 id="title"></h2>
+  <p id="text"></p>
+  <p id="comments"></p>
+  <button id="back">Back to the board</button>
+  <button id="ask">Ask Claude about this ticket</button>
+</div>
+
+<script>
+const $ = (id) => document.getElementById(id);
+
+// ── Talking to the host: JSON-RPC over postMessage ──
+// The page is in a sandboxed frame. Everything it asks
+// for goes to the app around it (the host), which
+// decides, and asks Team Desk.
+let last = 0;
+const waiting = {};
+
+function send(message) {
+  window.parent.postMessage(
+    { jsonrpc: "2.0", ...message }, "*");
+}
+
+function request(method, params) {
+  const id = ++last;
+  send({ id, method, params });
+  return new Promise((resolve, reject) => {
+    waiting[id] = { resolve, reject };
+  });
+}
+
+window.addEventListener("message", (event) => {
+  if (event.source !== window.parent) return;
+  const { id, method, params, result, error } = event.data;
+  if (method === "ui/notifications/tool-result") {
+    showBoard(params.structuredContent);
+  } else if (method === "ping"
+             || method === "ui/resource-teardown") {
+    send({ id, result: {} });
+  } else if (!method && waiting[id]) {
+    const { resolve, reject } = waiting[id];
+    delete waiting[id];
+    error ? reject(new Error(error.message))
+          : resolve(result);
+  }
+});
+
+// A click calls one of Team Desk's tools, through the host
+async function callTool(name, args) {
+  const result = await request(
+    "tools/call", { name, arguments: args });
+  if (result.isError)
+    throw new Error(result.content[0].text);
+  return result.structuredContent;
+}
+
+// ── Drawing ────────────────────────────────────────
+// People wrote these words, so they go in as text
+// (textContent), never as HTML
+function card(ticket) {
+  const button = document.createElement("button");
+  button.className = "card";
+  button.textContent = `#${ticket.number} ${ticket.title}`;
+  button.onclick = () => run(() => openTicket(ticket));
+  return button;
+}
+
+function showBoard(board) {
+  for (const column of ["blocking", "others"])
+    $(column).replaceChildren(...board[column].map(card));
+  show("board");
+}
+
+async function openTicket({ number, title }) {
+  const ticket = await callTool("get_ticket", { number });
+  $("title").textContent = `#${number} ${title}`;
+  $("text").textContent = plain(ticket.description);
+  $("comments").textContent =
+    ticket.comments.map(plain).join("\n\n");
+  $("ask").onclick = () => run(() => request("ui/message", {
+    role: "user",
+    content: [{ type: "text",
+                text: `What does ticket #${number} need `
+                  + "before the release?" }],
+  }));
+  show("ticket");
+}
+
+// Team Desk labels people's text for the model; a person
+// reading the board needs only the text
+const plain = (text) =>
+  text.replace(/<\/?untrusted[^>]*>\n?/g, "").trim();
+
+function show(id) {
+  $("board").hidden = id !== "board";
+  $("ticket").hidden = id !== "ticket";
+}
+
+// What went wrong, where the person can see it
+async function run(action) {
+  try {
+    await action();
+  } catch (error) {
+    $("title").textContent = "That didn't work";
+    $("text").textContent = error.message;
+    $("comments").textContent = "";
+    show("ticket");
+  }
+}
+
+$("back").onclick = () => show("board");
+$("refresh").onclick = () => run(async () =>
+  showBoard(await callTool("show_board", {})));
+
+// ── Say hello, then say how tall the page is ───────
+(async () => {
+  await request("ui/initialize", {
+    protocolVersion: "2026-01-26",
+    appInfo: { name: "Release board", version: "1.0.0" },
+    appCapabilities: {},
+  });
+  send({ method: "ui/notifications/initialized" });
+  new ResizeObserver(() => send({
+    method: "ui/notifications/size-changed",
+    params: { height: Math.ceil(
+      document.documentElement.getBoundingClientRect().height) },
+  })).observe(document.documentElement);
+})();
+</script>
+</body>
+</html>
