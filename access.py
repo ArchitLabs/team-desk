@@ -43,6 +43,7 @@ ROLES = {
 TOOLS = {
     "whoami": None,
     "list_tickets": READ,
+    "show_board": READ,
     "search_tickets": READ,
     "search_all": READ,
     "get_ticket": READ,
