@@ -12,3 +12,4 @@ audit.jsonl
 two-copies/*.log
 # and the secrets compose.yaml mounts: never in the image
 secrets/
+dist/

@@ -1082,6 +1082,57 @@ that can read the organization's members: `mcp-publisher login github` proves on
 Publishing is public and stays: `mcp-publisher status --status deleted` hides a version from the list, and its
 record can still be read.
 
+## Hand it to a colleague: an extension or a plugin
+
+The same server, unchanged, in two packages. Which one depends on where your colleague uses Claude:
+
+| | Desktop extension | Claude Code plugin |
+|---|---|---|
+| For | chats in Claude Desktop | Claude Code |
+| What you hand over | one file, `dist/team-desk.mcpb` | this repository, or a copy of it |
+| What describes it | `manifest.json` | `.claude-plugin/plugin.json` |
+| Where the files are | `${__dirname}` | `${CLAUDE_PLUGIN_ROOT}` |
+| Its settings | `user_config` | `userConfig` |
+| Who brings `uv` and Python | Claude Desktop | your colleague installs `uv`; `uv` brings Python |
+
+If your colleagues can reach a Team Desk on a server, its URL is simpler than either: nothing is installed.
+
+**The extension.** A `.mcpb` is a zip of the server and a `manifest.json`. Pack it with the
+[MCPB CLI](https://github.com/modelcontextprotocol/mcpb), then try the packed file, not the folder it came from:
+
+```bash
+npx @anthropic-ai/mcpb@2.1.2 validate manifest.json
+npx @anthropic-ai/mcpb@2.1.2 pack . dist/team-desk.mcpb
+uv run tools/try_bundle.py dist/team-desk.mcpb
+```
+
+- **Team Desk is a Python server, so its type is `uv`.** Pydantic, which the MCP SDK needs, is compiled for one system
+  and one Python, so a bundle that carries the packages runs only on a machine like yours. A `uv` bundle carries
+  `pyproject.toml` and `uv.lock` instead, and Claude Desktop installs the packages. So the first start needs the
+  internet.
+- **`.mcpbignore` leaves everything out, then names what goes in.** Without it the bundle held this machine's `.venv`
+  and `outbox.json`: 2,699 files. With it, 21. A module or folder that is missing from the list is missing from the
+  bundle without a warning; `tools/try_bundle.py` is how you notice.
+
+**The plugin.** `.claude-plugin/plugin.json` declares the same command. `.claude-plugin/marketplace.json` lets Claude
+Code install it from this repository:
+
+```bash
+claude plugin validate .
+claude --plugin-dir .                                          # this session only
+claude plugin marketplace add . && claude plugin install team-desk@architlabs
+```
+
+Its tools are named `mcp__plugin_team-desk_team-desk__<tool>`. A plugin may also point at a `.mcpb` file, but Claude
+Code 2.1.332 refuses one whose type is `uv`, so the plugin declares the command itself.
+
+**No token goes in either package.** Both ask the person who installs for the repository and, only to file tickets, a
+GitHub token, which is marked `sensitive`. Its default is empty on purpose: without a default, the bundle's
+`${user_config.github_token}` would reach Team Desk as text, and Team Desk would take it for a token.
+
+Neither is in a directory. Anthropic's directory no longer takes desktop extensions; a local server goes there inside
+a plugin.
+
 ## Versions
 
 Each tag is a working state of the project, from the first two tools to a deployed, secured server. The tag

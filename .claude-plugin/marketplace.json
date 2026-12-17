@@ -1,0 +1,12 @@
+{
+  "name": "architlabs",
+  "description": "ArchitLabs' Claude Code plugins",
+  "owner": { "name": "ArchitLabs" },
+  "plugins": [
+    {
+      "name": "team-desk",
+      "source": "./",
+      "description": "Your team's tickets and runbooks in Claude Code"
+    }
+  ]
+}

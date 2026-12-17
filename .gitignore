@@ -9,3 +9,6 @@ two-copies/*.log
 # secrets for compose.yaml, one file each (never committed)
 secrets/
 audit.jsonl
+
+# the packed bundle (mcpb pack . dist/team-desk.mcpb)
+dist/
