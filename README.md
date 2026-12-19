@@ -1103,7 +1103,9 @@ uv run pytest -v tests/test_registry.py
 
 **Not published.** The registry is for servers anyone can reach and use; it does not list private ones, and Team Desk
 signs in one team's people. If you run a Team Desk that is open to everyone, change `name` to your own account and
-`remotes` to your address, then start `.github/workflows/publish-mcp.yml` by hand. It proves the account with GitHub's
+`remotes` to your address. Change the name in the workflow too: its `if:` line compares what you type with
+`io.github.ArchitLabs/team-desk`, and with the old name there the job is skipped and nothing is published. Then start
+`.github/workflows/publish-mcp.yml` by hand, and type the new name to confirm. It proves the account with GitHub's
 own signed identity for the run (OIDC), so there is no token to keep. An organization's name needs that route or a token
 that can read the organization's members: `mcp-publisher login github` proves only a personal account today.
 
